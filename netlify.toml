@@ -2,6 +2,12 @@
   functions = "netlify/functions"
   publish = "dist"
 
+# vite build 打主包内存峰值高，Netlify 构建机默认堆上限会 OOM（exit 134 / SIGABRT）。
+# 给 Node 显式放宽到 4GB；若构建机只有 2GB 内存仍崩，可降到 1792 并配合
+# vite 的 manualChunks 分包。本机不受影响（本地内存足够时 Node 默认按需增长）。
+[build.environment]
+  NODE_OPTIONS = "--max-old-space-size=4096"
+
 [functions]
   node_bundler = "esbuild"
 
