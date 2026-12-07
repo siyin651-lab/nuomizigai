@@ -1,5 +1,6 @@
 import CharacterLinkActions from '../components/character/CharacterLinkActions';
 import CharacterApiPanel from '../components/character/CharacterApiPanel';
+import FaceRefsPanel from '../components/character/FaceRefsPanel';
 import CharacterSettingsSection from '../components/character/CharacterSettingsSection';
 import ProfileTextField from '../components/character/ProfileTextField';
 import CharacterStatsPanel from '../components/character/CharacterStatsPanel';
@@ -1844,6 +1845,10 @@ ${isInitialGeneration ? `
                            </CharacterSettingsSection>
 
                            <CharacterApiPanel key={formData.id} character={formData} onChange={api => handleChange('dialogueApi', api)} />
+
+                           <CharacterSettingsSection title="生图参考脸" summary={formData.faceRefs?.length ? `已存 ${formData.faceRefs.length} 张参考脸` : '未设置'}>
+                               <FaceRefsPanel refs={formData.faceRefs} onChange={next => handleChange('faceRefs', next)} />
+                           </CharacterSettingsSection>
 
                            {/* Worldbook Section */}
                            <div>

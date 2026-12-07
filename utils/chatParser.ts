@@ -656,20 +656,22 @@ export const ChatParser = {
         return stripped.length > 0;
     },
 
-    // Split text into bubbles (text and emojis)
-    splitResponse: (content: string): { type: 'text' | 'emoji', content: string }[] => {
-        const emojiPattern = /\[\[SEND_EMOJI:\s*(.*?)\]\]/g;
-        const parts: {type: 'text' | 'emoji', content: string}[] = [];
+    // Split text into bubbles (text, emojis and image directives)
+    splitResponse: (content: string): { type: 'text' | 'emoji' | 'image', content: string }[] => {
+        // SEND_EMOJI 发表情包，SEND_IMAGE 触发独立生图（角色发图，见 utils/pendingImageGen.ts）。
+        // 全角冒号一并容（模型手写变体）。
+        const directivePattern = /\[\[(SEND_EMOJI|SEND_IMAGE)[:：]\s*(.*?)\]\]/g;
+        const parts: {type: 'text' | 'emoji' | 'image', content: string}[] = [];
         let lastIndex = 0;
-        let emojiMatch;
+        let directiveMatch;
 
-        while ((emojiMatch = emojiPattern.exec(content)) !== null) {
-            if (emojiMatch.index > lastIndex) {
-                const textBefore = content.slice(lastIndex, emojiMatch.index).trim();
+        while ((directiveMatch = directivePattern.exec(content)) !== null) {
+            if (directiveMatch.index > lastIndex) {
+                const textBefore = content.slice(lastIndex, directiveMatch.index).trim();
                 if (textBefore) parts.push({ type: 'text', content: textBefore });
             }
-            parts.push({ type: 'emoji', content: emojiMatch[1].trim() });
-            lastIndex = emojiMatch.index + emojiMatch[0].length;
+            parts.push({ type: directiveMatch[1] === 'SEND_EMOJI' ? 'emoji' : 'image', content: directiveMatch[2].trim() });
+            lastIndex = directiveMatch.index + directiveMatch[0].length;
         }
 
         if (lastIndex < content.length) {

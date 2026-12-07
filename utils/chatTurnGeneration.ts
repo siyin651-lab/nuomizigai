@@ -54,6 +54,11 @@ function renderDraft(raw: string, settings: Settings, users: Message[]): DraftBu
                 push({ type: 'emoji', content: emoji.url, metadata: { stickerName: emoji.name } });
                 continue;
             }
+            if (part.type === 'image') {
+                // 候选预览不触发生图（那是真发消息时的后台动作），先用人可读的占位气泡展示意图。
+                push({ type: 'text', content: `[图片：${part.content}]` });
+                continue;
+            }
             for (const chunk of ChatParser.chunkText(ChatParser.sanitize(part.content))) {
                 if (ChatParser.hasDisplayContent(chunk)) push({ type: 'text', content: chunk });
             }

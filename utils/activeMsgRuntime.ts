@@ -18,6 +18,7 @@ import {
   type XhsCaches,
 } from './applyAssistantPostProcessing';
 import { drainPendingDiaries } from './pendingDiary';
+import { drainPendingImageGens } from './pendingImageGen';
 import { applyEmotionEvalRaw } from './emotionApply';
 import { CHAT_GEN_EVENTS, announceChatGen, announceEmotionDone } from './chatGenEvents';
 import { processNewMessagesWithAutoArchive } from './memoryPalace/autoArchive';
@@ -2662,6 +2663,10 @@ export const handlePageBecameVisible = (): void => {
     void drainPendingDiaries(loadRealtimeConfigFromLocalStorage(), (charId) => {
       window.dispatchEvent(new CustomEvent('active-msg-progress', { detail: { charId } }));
     });
+    // 待生图（角色发图）：生图的 fetch 后台会被冻结打断，回前台补打。
+    void drainPendingImageGens((charId) => {
+      window.dispatchEvent(new CustomEvent('active-msg-progress', { detail: { charId } }));
+    });
   })();
 };
 
@@ -3129,6 +3134,10 @@ export const ActiveMsgRuntime = {
       void runInstantChatStatusCheck();
     }
     void drainPendingDiaries(loadRealtimeConfigFromLocalStorage(), (charId) => {
+      window.dispatchEvent(new CustomEvent('active-msg-progress', { detail: { charId } }));
+    });
+    // 待生图（角色发图）：启动时同样补打上次被打断的任务。
+    void drainPendingImageGens((charId) => {
       window.dispatchEvent(new CustomEvent('active-msg-progress', { detail: { charId } }));
     });
     // 收件箱守望开跑。放在最后：上面那趟启动冲刷已经把积压清干净了，这里接管后续。

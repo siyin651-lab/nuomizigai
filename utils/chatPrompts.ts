@@ -38,6 +38,7 @@ import { getCharNameById } from './charNameRegistry';
 import { getLocalDateKey } from './localDate';
 import { groupTopicSummaryText } from './groupChat/topicBoxes';
 import { getDailyScheduleForChar } from './dailySchedule';
+import { isImageGenPromptReady, readImageGenConfigFromStorage } from './imageGenApi';
 import { formatRelativeAge } from './groupChat/relativeTime';
 import { isBlobRef } from './blobRef';
 import { voiceLanguagePromptLabel } from './voiceLanguage';
@@ -737,6 +738,10 @@ ${uname} 的化身正挂在《彼方》的【${roomName}】${act ? `，状态写
         // - 本地生成：worker 不参与 → 照教。
         const scheduleMessageTagEnabled = !forFirePack
             && !(timelyByWorker && isAmsg2EnabledForChar(char));
+        // 生图锁脸（角色发图）：全局生图 API 接入 + 该角色传过参考脸才教 [[SEND_IMAGE]]。
+        // 没参考脸就不教——没有锁脸基准的生图等于随机换脸。配置读 localStorage（全局槽位，
+        // 与 readChatTranslationConfig 同款直读），角色参考脸直接看内存里的 char。
+        const imageGenReady = isImageGenPromptReady(char, readImageGenConfigFromStorage());
 
         baseSystemPrompt += `### 聊天 App 行为规范 (Chat App Rules)
 【TOP 1｜手机聊天模式（最高优先级）】
@@ -748,6 +753,7 @@ ${CHAT_BUBBLE_FORMAT_RULES}
    - 可用表情库：${emojiContextStr}
    - 专门回复某句话时，在开头使用：\`[[QUOTE: 引用内容]]\`。
    - 留意 [系统提示] 中的时间跨度与对方发来的图片，按你们的关系与你的性格自然反应。
+${imageGenReady ? `   - **发图片**: 想把此刻的自己、自拍或眼前的画面发给对方时，单独一行输出: \`[[SEND_IMAGE: 画面描述]]\`。画面描述用第三人称写清楚内容（人物、表情动作、服装、场景、光线、构图），不要出现"我"，不要描述长相（长相由系统按参考脸固定）。适合在对方想看你的样子、你们聊到某个场景、或分享生活瞬间时自然使用，不要每次都发。` : ''}
 
 2. 理解对方发的表情包：
    对方发来的 [发送了表情包: xx] 只是图名，不是 ta 正在做这件事。按顺序读：

@@ -29,7 +29,7 @@
 | `api/*` serverless | 仅 Vercel 类部署 | 语音合成与识别 | 该部署形态下用语音 | 用户 Key、文本、录音 | 函数日志里有部分文本 | 不适用 |
 | 用户自己的主动消息 Worker | 用户自部署 | 主动消息、即时对话、云端生成 | 填了 Worker 地址后默认每轮 | 完整提示词、聊天、图片、模型凭据、工具凭据、推送订阅 | 用户的 D1；部分无期限 | 保留，推送走 APNs 转发点 |
 | 用户自配 MCP 与其代理 | 用户自部署或第三方 | 工具调用 | 用户添加后 | 工具参数、用户的 token | 用户侧 | 保留 |
-| 用户填的模型、向量、Supabase、WebDAV、GitHub 地址 | 用户选择 | 对话生成、记忆、备份 | 用户配置后 | 聊天全文、记忆、备份文件、Key | 服务商侧 | 保留 |
+| 用户填的模型、向量、Supabase、WebDAV、GitHub 地址 | 用户选择 | 对话生成、记忆、备份、生图 | 用户配置后 | 聊天全文、记忆、备份文件、参考脸图片、Key | 服务商侧 | 保留 |
 | 语音服务商（ElevenLabs、Fish Audio、MiniMax、Replicate） | 第三方 | 合成、识别、作曲 | 用户配置后 | 文本、录音、Key | 服务商侧 | 保留 |
 | 地图（BigDataCloud、高德、Geoapify） | 第三方 | 把定位换成地名 | 用户开启真实定位后 | 设备坐标 | 服务商侧 | 保留 |
 | 天气、热搜、节日数据源 | 第三方 | 实时信息 | 用户开启后 | 城市名、平台名、国家代码 | 服务商侧 | 保留 |
@@ -287,6 +287,7 @@ iOS 包：保留，包括一键部署。WKWebView 没有 Web Push，推送走 AP
 | 地址 | 用途 | 带了什么 | 位置 |
 |---|---|---|---|
 | 模型 API（OpenAI 兼容或 Anthropic） | 所有对话与生成 | 聊天内容、角色设定、世界书、记忆、图片；Key 在请求头 | `hooks/useChatAI.ts:361`，`utils/anthropicApi.ts:223-245` |
+| 生图 API（OpenAI 兼容 images 或对话式生图端点） | 角色在私聊里 `[[SEND_IMAGE:]]` 发图 | 画面描述 + 锁脸铁则提示词、该角色上传的参考脸图片（data URL）、Key 在请求头；不带聊天记录。浏览器直连用户填的地址，不经官方后端 | `utils/imageGenApi.ts`，`utils/pendingImageGen.ts` |
 | Embedding、Rerank | 记忆宫殿 | 记忆文本、Key | `utils/memoryPalace/embedding.ts:138-145`，`rerank.ts:54` |
 | 同行视频 API | 摄像头片段理解 | 向配置的服务商发送无声 MP4 和观察提示，Key 放在请求头。安卓 MiniMax 必要时在 App 私有缓存里将 WebM 转成 MP4；转换插件只处理片段，不接收 Key 或地址。 | `utils/companion/vision.ts`，`utils/companion/androidVideo.ts` |
 | Supabase | 远程向量库 | 记忆向量与 id、anon key | `utils/memoryPalace/supabaseVector.ts:20-32` |

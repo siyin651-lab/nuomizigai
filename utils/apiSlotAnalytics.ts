@@ -16,6 +16,7 @@ export function trackQuickPreset(action: typeof QUICK_PRESET_ACTIONS[number]) {
 export const API_SLOT_NAMES = [
   '主对话',
   '独立识图',
+  '独立生图',
   '记忆副API',
   '情绪副API',
   '心象翻译',

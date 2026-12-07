@@ -37,6 +37,7 @@ import { ChatParser, type CharPlaylistAddResult, type FrozenMusicSong } from './
 import { resolveCharTimeZone } from './timezone';
 import { NotionManager, FeishuManager, XhsNote } from './realtimeContext';
 import { enqueuePendingDiary, removePendingDiary } from './pendingDiary';
+import { drainPendingImageGens, enqueuePendingImageGen } from './pendingImageGen';
 import { parseXhsCount, XhsMcpClient } from './xhsMcpClient';
 import { extractPublishedNoteId, ownedPostToNote } from './xhsFreeRoamOwnership';
 import { selectOwnedPostsForReference } from './xhsOwnedPostReference';
@@ -939,6 +940,20 @@ export async function applyAssistantPostProcessing(
             setMessages(await replyStep(readRefreshTail));
         };
 
+        // 生图（角色发图）：几十秒级的网络动作，绝不 await 进这条串行管线——
+        // 会把后面的文字气泡全部卡死。先落盘入队（参照 pendingDiary 预写日志），
+        // 前台立刻后台开跑；页面被冻结打断的任务留给 handlePageBecameVisible
+        // 的 drainPendingImageGens 补打。成功后经 onPersisted 回调刷新界面。
+        const sendImageBubble = (scene: string): void => {
+            const cleaned = scene.trim();
+            if (!cleaned) return;
+            enqueuePendingImageGen({ charId: char.id, scene: cleaned });
+            void drainPendingImageGens(async (persistedCharId) => {
+                if (persistedCharId !== char.id) return;
+                setMessages(await replyStep(async () => readRefreshTail()));
+            }, char.id);
+        };
+
         // 把 [[QUOTE: ...]] / [回复 "..."] 的引用文本解析成"被回复的那条用户消息"。
         // 开了翻译的外语/粤语角色，引用文本往往是外语、或被 <原文>/<译文> 翻译标签包裹，
         // 跟库里中文用户消息逐字 includes 匹配会失败 → 之前表现为丢引用 / 空引用气泡。
@@ -993,6 +1008,10 @@ export async function applyAssistantPostProcessing(
                         await replyStep(async () => sendEmojiBubble(part.content));
                         continue;
                     }
+                    if (part.type === 'image') {
+                        sendImageBubble(part.content);
+                        continue;
+                    }
                     const cleaned = ChatParser.sanitize(part.content);
                     if (!cleaned || !ChatParser.hasDisplayContent(cleaned)) continue;
                     const chunks = ChatParser.chunkText(cleaned);
@@ -1014,10 +1033,14 @@ export async function applyAssistantPostProcessing(
                 const textBefore = content.slice(lastIndex, tagMatch.index).trim();
                 if (textBefore) await replyStep(async () => renderPlainSegment(textBefore));
 
-                // 混进 <原文>/<译文> 里的表情标签剥出来，紧跟这条双语气泡之后发
+                // 混进 <原文>/<译文> 里的表情 / 发图标签剥出来，紧跟这条双语气泡之后发
                 const inlineEmojis: string[] = [];
+                const inlineImages: string[] = [];
                 const stripInlineEmoji = (s: string): string =>
-                    s.replace(/\[\[SEND_EMOJI:\s*(.*?)\]\]/g, (_m, n) => { inlineEmojis.push(String(n).trim()); return ''; });
+                    s.replace(/\[\[(SEND_EMOJI|SEND_IMAGE):\s*(.*?)\]\]/g, (_m, kind, name) => {
+                        (kind === 'SEND_EMOJI' ? inlineEmojis : inlineImages).push(String(name).trim());
+                        return '';
+                    });
                 const originalText = ChatParser.sanitize(stripInlineEmoji(tagMatch[1]).trim());
                 const translatedText = ChatParser.sanitize(stripInlineEmoji(tagMatch[2]).trim());
                 if (originalText || translatedText) {
@@ -1031,6 +1054,7 @@ export async function applyAssistantPostProcessing(
                     globalMsgIndex++;
                 }
                 for (const name of inlineEmojis) await replyStep(async () => sendEmojiBubble(name));
+                for (const scene of inlineImages) sendImageBubble(scene);
 
                 lastIndex = tagMatch.index + tagMatch[0].length;
             }
@@ -1049,6 +1073,8 @@ export async function applyAssistantPostProcessing(
 
                 if (part.type === 'emoji') {
                     await replyStep(async () => sendEmojiBubble(part.content));
+                } else if (part.type === 'image') {
+                    sendImageBubble(part.content);
                 } else {
                     const rawBlocks = part.content.split(/^\s*---\s*$/m).filter(b => b.trim());
                     const allChunks: string[] = [];

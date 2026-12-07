@@ -1,0 +1,286 @@
+import type { ApiPreset, CharacterProfile, ImageGenApiConfig } from '../types';
+import { getApiCallAmbientContext, type ApiCallMeta } from './apiCallLog';
+import { safeFetchJson } from './safeApi';
+import { resolveEffectiveSlot, slotFromPreset } from './apiSlots';
+import { isBlobRef, resolveRefToDataUrl } from './blobRef';
+import { dataUrlToBlob } from '@rei-standard/blob-store';
+
+/**
+ * 独立生图 API — 与识图（visionApi）同构的副 API 槽位，负责「角色发图」：
+ * 模型在私聊回复里输出 [[SEND_IMAGE: 画面描述]]，客户端把场景描述 + 该角色的
+ * 参考脸（CharacterProfile.faceRefs）+ 锁脸铁则提示词一起交给生图端点。
+ *
+ * 支持两种请求形态（apiMode）：
+ * - 'images'（默认）：OpenAI 兼容 images/generations（无参考图）与 images/edits
+ *   （multipart，带参考脸，gpt-image-1 等）。
+ * - 'chat'：对话式生图，POST chat/completions，参考脸以 image_url 内容块传入，
+ *   从回复里解析出图（gemini-image 系经 new-api/one-api 类网关的常见形态）。
+ */
+
+/** 生图测试提示词：便宜、稳定、容易判断端点是否真的出图。 */
+const IMAGE_GEN_TEST_PROMPT = '一张极简测试图：纯白色背景的正中央只有一个深紫色实心圆形，无其他元素。';
+
+/**
+ * 锁脸铁则 — 多轮实测沉淀的句式，要点是把五官项一项项列全（笼统的"保持一致"
+ * 模型会偷懒），并明令禁止重绘/旋转/倾斜/变形。取景改动幅度与脸不变形的概率
+ * 成反比：铁则只能压制重绘幅度，画面本身的大幅重排仍会让脸漂，所以场景描述
+ * 也要按"小幅取景"的口径写。
+ */
+const FACE_LOCK_RULES = [
+  '【绝对铁则】参考图中人物的脸部必须与参考图完全一致：五官、眉形、眼型与瞳孔、妆容、唇形唇色、脸型轮廓、肤色、神态一模一样。',
+  '不得重绘脸部、不得改变头部旋转与倾斜角度、脸必须端正对称、脸型比例不得拉长或压扁。',
+  '只允许按场景描述调整人物的动作、服装与所处环境，脸部和发型风格保持参考图原样。',
+].join('');
+
+export const buildFaceLockPrompt = (scene: string, refCount: number): string => {
+  const trimmed = (scene || '').trim();
+  const refIntro = refCount > 0
+    ? `参考图（共 ${refCount} 张）提供的是同一位人物的脸部基准。`
+    : '本次没有参考图，请直接按描述生成。';
+  return [
+    refIntro,
+    FACE_LOCK_RULES,
+    refCount > 0
+      ? '多张参考图冲突时，以正面清晰的那张为准；参考图只提供脸部与发型，不要把参考图里的背景、服装或姿势带进结果。'
+      : '',
+    `场景描述：${trimmed}`,
+    refCount > 0
+      ? '取景尽量贴近参考图的头部角度与距离，做小幅调整即可，不要大幅拉远或换角度。'
+      : '',
+  ].filter(Boolean).join('\n');
+};
+
+/** 把一份通用模型预设绑定到独立生图配置（保留 presetId 引用，随预设更新自动联动）。 */
+export const imageGenConfigFromPreset = (preset: ApiPreset, enabled = true): ImageGenApiConfig => {
+  const slot = slotFromPreset(preset);
+  return {
+    enabled,
+    baseUrl: slot.baseUrl,
+    apiKey: slot.apiKey,
+    model: slot.model,
+    presetId: slot.presetId,
+    presetFp: slot.presetFp,
+  };
+};
+
+const isLocalImageEndpoint = (url: string): boolean => {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '[::1]' ||
+      h === '0.0.0.0' ||
+      h.endsWith('.local') ||
+      /^192\.168\./.test(h) ||
+      /^10\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const resolveImageGenEndpoint = (config?: ImageGenApiConfig | null) => {
+  if (!config || config.enabled !== true) return null;
+  const resolved = resolveEffectiveSlot(config);
+  if (!resolved || !resolved.baseUrl.trim() || !resolved.model.trim()) return null;
+  if (!resolved.apiKey.trim() && !isLocalImageEndpoint(resolved.baseUrl)) return null;
+  return resolved;
+};
+
+export const isImageGenApiReady = (config?: ImageGenApiConfig | null): config is ImageGenApiConfig =>
+  Boolean(resolveImageGenEndpoint(config));
+
+/**
+ * 提示词侧的就绪判定：全局生图 API 已接入，且这个角色真的传过参考脸。
+ * 没参考脸就不教 [[SEND_IMAGE]] —— 没有锁脸基准的生图等于随机换脸，
+ * 与这个功能的存在目的相反。
+ */
+export const isImageGenPromptReady = (
+  char: Pick<CharacterProfile, 'faceRefs'> | null | undefined,
+  config?: ImageGenApiConfig | null,
+): boolean => {
+  if (!isImageGenApiReady(config)) return false;
+  return (char?.faceRefs ?? []).some(ref => typeof ref?.imageRef === 'string' && ref.imageRef.trim());
+};
+
+/** 从 localStorage 的全局 API 配置里读独立生图槽位（设置页写入，各处只读）。 */
+export const readImageGenConfigFromStorage = (): ImageGenApiConfig | undefined => {
+  try {
+    const raw = localStorage.getItem('os_api_config');
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    const config = parsed?.imageGenApi;
+    return config && typeof config === 'object' ? config as ImageGenApiConfig : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const resolveFaceRefDataUrls = async (faceRefs: CharacterProfile['faceRefs']): Promise<string[]> => {
+  const tokens = (faceRefs ?? [])
+    .map(ref => (typeof ref?.imageRef === 'string' ? ref.imageRef.trim() : ''))
+    .filter(Boolean)
+    .slice(0, 4);
+  const dataUrls = await Promise.all(tokens.map(async (token) => {
+    // 参考脸必须是"整字段就是一张图"的形态：blobref 令牌先在本机还原成 data URL，
+    // 不依赖请求出口的令牌替换（嵌在文本中间的令牌会被替换成 [图片] 占位符，图就丢了）。
+    if (isBlobRef(token)) {
+      const dataUrl = await resolveRefToDataUrl(token);
+      return dataUrl.startsWith('data:image/') ? dataUrl : '';
+    }
+    return /^data:image\//i.test(token) ? token : '';
+  }));
+  return dataUrls.filter(Boolean);
+};
+
+/** 从 chat/completions 回复里解析出生成的图。返回 data URL 或 http(s) 直链，取不到返回 null。 */
+const extractImageFromChatResponse = (data: unknown): string | null => {
+  const msg = (data as any)?.choices?.[0]?.message;
+  const candidates: string[] = [];
+  if (Array.isArray(msg?.images)) {
+    for (const item of msg.images) {
+      const url = item?.image_url?.url ?? item?.url ?? (typeof item === 'string' ? item : '');
+      if (typeof url === 'string' && url) candidates.push(url);
+      const b64 = item?.b64_json ?? item?.image_base64;
+      if (typeof b64 === 'string' && b64) candidates.push(`data:image/png;base64,${b64}`);
+    }
+  }
+  if (Array.isArray(msg?.content)) {
+    for (const part of msg.content) {
+      const url = part?.image_url?.url ?? (typeof part === 'string' ? part : '');
+      if (typeof url === 'string' && url) candidates.push(url);
+    }
+  }
+  const content = typeof msg?.content === 'string' ? msg.content : '';
+  if (content) {
+    for (const match of content.matchAll(/data:image\/[a-zA-Z.+-]+;base64,[A-Za-z0-9+/=]+/g)) {
+      candidates.push(match[0]);
+    }
+  }
+  return candidates.find(u => /^data:image\//i.test(u))
+    ?? candidates.find(u => /^https?:\/\//i.test(u))
+    ?? null;
+};
+
+/** images 系端点返回的 data[0] → data URL 或 http 直链。 */
+const extractImageFromImagesResponse = (data: unknown): string | null => {
+  const item = (data as any)?.data?.[0];
+  const b64 = item?.b64_json;
+  if (typeof b64 === 'string' && b64) return `data:image/png;base64,${b64}`;
+  const url = item?.url;
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) return url;
+  return null;
+};
+
+export interface GenerateFaceLockImageInput {
+  scene: string;
+  /** 参考脸 data URL 列表（整字段即图的形态）。 */
+  faceRefDataUrls?: string[];
+  config: ImageGenApiConfig;
+  meta?: ApiCallMeta;
+  size?: string;
+}
+
+/**
+ * 调独立生图端点生成一张锁脸图，返回 data URL 或 http(s) 直链。
+ * 配置不全、端点没出图、上游明确报错都会抛 Error，文案直接面向用户。
+ */
+export async function generateImageWithFaceLock(input: GenerateFaceLockImageInput): Promise<string> {
+  const endpoint = resolveImageGenEndpoint(input.config);
+  if (!endpoint) {
+    throw new Error('生图 API 已开启，但 API 地址或模型尚未填写完整');
+  }
+  const refs = (input.faceRefDataUrls ?? []).filter(u => /^data:image\//i.test(u)).slice(0, 4);
+  const prompt = buildFaceLockPrompt(input.scene, refs.length);
+  const baseUrl = endpoint.baseUrl.trim().replace(/\/+$/, '');
+  const ambient = getApiCallAmbientContext();
+  const callMeta: ApiCallMeta = input.meta
+    ? { ...input.meta, purpose: input.meta.purpose || '角色发图' }
+    : {
+      ...ambient,
+      appName: ambient.appName || '消息',
+      purpose: '角色发图',
+    };
+  const size = input.size?.trim() || input.config.size?.trim() || '';
+  const apiMode = input.config.apiMode === 'chat' ? 'chat' : 'images';
+
+  let data: unknown;
+  if (apiMode === 'chat') {
+    // 对话式生图：参考脸以 image_url 内容块传入（blobref 已在上游还原成 data URL，
+    // 走请求出口的全字段令牌替换也不会被降级成 [图片] 占位符）。
+    const content: Array<Record<string, unknown>> = [{ type: 'text', text: prompt }];
+    for (const ref of refs) content.push({ type: 'image_url', image_url: { url: ref } });
+    data = await safeFetchJson(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${endpoint.apiKey.trim() || 'sk-none'}`,
+      },
+      body: JSON.stringify({
+        model: endpoint.model.trim(),
+        messages: [{ role: 'user', content }],
+        ...(size ? { size } : {}),
+      }),
+      __sullyMeta: { ...callMeta, slotStream: false },
+    } as RequestInit, 1, 180_000, callMeta);
+    const image = extractImageFromChatResponse(data);
+    if (!image) throw new Error('生图 API 没有返回图片（对话式端点请确认模型支持出图）');
+    return image;
+  }
+
+  if (refs.length > 0) {
+    // 图生图：multipart 交给 images/edits。单张用 image 字段，多张用 image[]（OpenAI SDK 口径）。
+    const form = new FormData();
+    form.append('model', endpoint.model.trim());
+    form.append('prompt', prompt);
+    form.append('n', '1');
+    if (size) form.append('size', size);
+    const field = refs.length > 1 ? 'image[]' : 'image';
+    for (const ref of refs) {
+      form.append(field, dataUrlToBlob(ref), 'face.png');
+    }
+    data = await safeFetchJson(`${baseUrl}/images/edits`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${endpoint.apiKey.trim() || 'sk-none'}`,
+      },
+      body: form,
+      __sullyMeta: { ...callMeta, slotStream: false },
+    } as RequestInit, 1, 180_000, callMeta);
+  } else {
+    data = await safeFetchJson(`${baseUrl}/images/generations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${endpoint.apiKey.trim() || 'sk-none'}`,
+      },
+      body: JSON.stringify({
+        model: endpoint.model.trim(),
+        prompt,
+        n: 1,
+        ...(size ? { size } : {}),
+        response_format: 'b64_json',
+      }),
+      __sullyMeta: { ...callMeta, slotStream: false },
+    } as RequestInit, 1, 180_000, callMeta);
+  }
+  const image = extractImageFromImagesResponse(data);
+  if (!image) throw new Error('生图 API 没有返回图片');
+  return image;
+}
+
+/** 设置页测试连接：发一张极简测试图，验证端点真的能出图。 */
+export async function testImageGenConnection(
+  config: ImageGenApiConfig,
+  meta?: ApiCallMeta,
+): Promise<string> {
+  const image = await generateImageWithFaceLock({
+    scene: IMAGE_GEN_TEST_PROMPT,
+    config,
+    meta: { ...meta, purpose: '测试连接' },
+  });
+  if (/^data:image\//i.test(image)) return '生图成功 — 已收到测试图（base64）';
+  return `生图成功 — 已收到图片直链（${image.slice(0, 60)}…）`;
+}

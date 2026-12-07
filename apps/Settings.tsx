@@ -117,6 +117,7 @@ import {
     getSttProviderLabel,
 } from '../utils/speechToText';
 import { describeImageWithVisionApi, VISION_API_TEST_IMAGE_DATA_URL, visionApiConfigFromPreset } from '../utils/visionApi';
+import { isImageGenApiReady, testImageGenConnection } from '../utils/imageGenApi';
 import {
     FIRECRAWL_API_KEYS_URL,
     getFirecrawlApiKey,
@@ -639,6 +640,8 @@ const Settings: React.FC = () => {
     typeof apiConfig.temperature === 'number' ? apiConfig.temperature : 0.85
   );
   const [localVisionEnabled, setLocalVisionEnabled] = useState(apiConfig.visionApi?.enabled === true);
+  const [localImageGenEnabled, setLocalImageGenEnabled] = useState(apiConfig.imageGenApi?.enabled === true);
+  const [imageGenStatusMsg, setImageGenStatusMsg] = useState('');
   const [localVisionUrl, setLocalVisionUrl] = useState(apiConfig.visionApi?.baseUrl || '');
   const [localVisionKey, setLocalVisionKey] = useState(apiConfig.visionApi?.apiKey || '');
   const [localVisionModel, setLocalVisionModel] = useState(apiConfig.visionApi?.model || '');
@@ -1081,7 +1084,7 @@ const Settings: React.FC = () => {
   const [exportUserScope, setExportUserScope] = useState<'current' | 'all'>('current');
   // 卡片内页签：备份默认打开已在用的那一侧
   const [backupTab, setBackupTab] = useState<'local' | 'cloud'>(() => cloudBackupConfig.enabled ? 'cloud' : 'local');
-  const [apiTab, setApiTab] = useState<'chat' | 'vision' | 'video' | 'logs'>(entry === 'vision' || entry === 'video' ? entry : 'chat');
+  const [apiTab, setApiTab] = useState<'chat' | 'vision' | 'image' | 'video' | 'logs'>(entry === 'vision' || entry === 'video' ? entry : 'chat');
   const [videoFocus, setVideoFocus] = useState<CompanionVideoProvider>();
   const [voiceFocus, setVoiceFocus] = useState<{ provider?: TtsProvider }>();
   const [voiceTab, setVoiceTab] = useState<'voice' | 'song'>('voice');
@@ -1415,6 +1418,25 @@ const Settings: React.FC = () => {
     } else {
       setVisionStatusMsg('请选择预设或填写完整的识图 API，自动保存后接入');
       setTimeout(() => setVisionStatusMsg(''), 2600);
+    }
+  };
+
+  const handleToggleImageGenApi = () => {
+    const enabled = !localImageGenEnabled;
+    setLocalImageGenEnabled(enabled);
+    if (!enabled) {
+      updateApiConfig({ imageGenApi: {
+        baseUrl: '', apiKey: '', model: '', ...apiConfig.imageGenApi, enabled: false,
+      } });
+      setImageGenStatusMsg('已关闭，角色不会再发图');
+      setTimeout(() => setImageGenStatusMsg(''), 2200);
+    } else if (apiConfig.imageGenApi?.baseUrl && apiConfig.imageGenApi?.model) {
+      updateApiConfig({ imageGenApi: { ...apiConfig.imageGenApi, enabled: true } });
+      setImageGenStatusMsg('生图 API 已接入');
+      setTimeout(() => setImageGenStatusMsg(''), 2200);
+    } else {
+      setImageGenStatusMsg('请选择预设或填写完整的生图 API，自动保存后接入');
+      setTimeout(() => setImageGenStatusMsg(''), 2600);
     }
   };
 
@@ -2857,7 +2879,7 @@ const Settings: React.FC = () => {
             onFocusRequest={detail => setApiTab(detail === 'logs' ? 'logs' : 'chat')}
         >
             <SettingsTabs prefix="settings-api" label="API 类型" selected={apiTab} onSelect={setApiTab}
-                tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: isVisionApiReady(apiConfig.visionApi) ? '识图 · 已接入' : '识图 · 未接入' }, { id: 'video', label: '视频理解' }, { id: 'logs', label: 'API 调用记录' }]}>
+                tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: isVisionApiReady(apiConfig.visionApi) ? '识图 · 已接入' : '识图 · 未接入' }, { id: 'image', label: isImageGenApiReady(apiConfig.imageGenApi) ? '生图 · 已接入' : '生图 · 未接入' }, { id: 'video', label: '视频理解' }, { id: 'logs', label: 'API 调用记录' }]}>
             {apiTab === 'chat' ? (
               <div className="api-connection-compact">
                 <ApiSlotEditor
@@ -2881,6 +2903,70 @@ const Settings: React.FC = () => {
                 <p className="text-xs text-slate-500 leading-relaxed break-words pl-1">
                   当前使用独立模型的角色为：{characters.filter(c => c.dialogueApi).map(c => c.name).join('、') || '暂无'}
                 </p>
+              </div>
+            ) : apiTab === 'image' ? (
+              <div data-image-gen-settings className="api-connection-compact">
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-slate-600">接入独立生图 API</div>
+                      <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                        角色在私聊里发照片 / 自拍用的出图线路，与对话、识图互不影响。
+                      </p>
+                    </div>
+                    <Switch aria-label="接入独立生图 API" checked={localImageGenEnabled} onChange={() => handleToggleImageGenApi()} />
+                  </div>
+                </div>
+
+                <p className="text-[10px] text-slate-400 leading-relaxed px-1">
+                  接入后，已上传参考脸的角色可以在聊天里输出
+                  <span className="font-semibold text-slate-600"> [[SEND_IMAGE: 画面描述]] </span>
+                  发图：系统会把画面描述和该角色的参考脸、锁脸铁则一起交给这里的生图端点，生成结果严格保持参考脸的长相。
+                  没上传参考脸的角色不会发图。浏览器直连需供应商支持 CORS。
+                </p>
+
+                <div className={localImageGenEnabled ? 'opacity-100' : 'opacity-60'}>
+                  <ApiSlotEditor
+                    slotName="独立生图"
+                    allowFollow={false}
+                    source="设置页"
+                    value={apiConfig.imageGenApi ? pickDialogueApi(apiConfig.imageGenApi) : { baseUrl: '', apiKey: '', model: '' }}
+                    onCommit={(next) => {
+                      if (!next) return;
+                      setLocalImageGenEnabled(true);
+                      updateApiConfig({
+                        imageGenApi: {
+                          enabled: true,
+                          baseUrl: next.baseUrl,
+                          apiKey: next.apiKey,
+                          model: next.model,
+                          size: apiConfig.imageGenApi?.size,
+                          presetId: next.presetId,
+                          presetFp: next.presetFp,
+                        },
+                      });
+                      setImageGenStatusMsg('生图 API 已自动保存并接入');
+                      setTimeout(() => setImageGenStatusMsg(''), 2200);
+                    }}
+                    customTestRunner={async (slot) => {
+                      // 连接测试结果由 ApiSlotEditor 统一记「测试API连接」事件（槽位=独立生图），这里不重复埋点。
+                      return await testImageGenConnection(
+                        {
+                          enabled: true,
+                          baseUrl: slot.baseUrl,
+                          apiKey: slot.apiKey,
+                          model: slot.model,
+                        },
+                        { appId: 'settings', appName: '设置', purpose: '测试连接' },
+                      );
+                    }}
+                    helperText="测试连接会让端点实际生成一张极简测试图，验证模型确实具备出图能力（会消耗一次生图额度）。"
+                    meta={{ appId: 'settings', appName: '设置' }}
+                  />
+                </div>
+                {imageGenStatusMsg && (
+                  <div className="text-[11px] text-center text-primary bg-primary/10 px-3 py-2 rounded-xl">{imageGenStatusMsg}</div>
+                )}
               </div>
             ) : apiTab === 'video' ? <div data-companion-video><CompanionVideoSettings key={videoFocus} initialProvider={videoFocus} api={apiConfig}
               saveVideoApi={config => updateApiConfig(videoProfilePatch(apiConfig, config))}/></div> : apiTab === 'logs' ? <ApiCallLogModal embedded isOpen onClose={() => setApiTab('chat')} /> : (

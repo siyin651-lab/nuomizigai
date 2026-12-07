@@ -409,6 +409,34 @@ export interface VisionApiConfig {
   presetFp?: string;
 }
 
+export interface ImageGenApiConfig {
+  /** 开启后，角色可在私聊里用 [[SEND_IMAGE: 画面描述]] 发图；参考脸来自角色的 faceRefs。 */
+  enabled: boolean;
+  /**
+   * 请求形态。'images'（默认）= OpenAI 兼容 images/generations · images/edits；
+   * 'chat' = 对话式生图（gemini-image 等经网关以 chat/completions 出图）。
+   */
+  apiMode?: 'images' | 'chat';
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  /** 生图尺寸（如 1024x1024）；留空由服务端默认。 */
+  size?: string;
+  /** 绑定的预设 ID；保留内联字段作为最新快照，兼容正式版与离线恢复。 */
+  presetId?: string;
+  /** 绑定或刷新快照时的连接指纹；内联字段被外部直接修改后自动脱离预设。 */
+  presetFp?: string;
+}
+
+/** 角色的生图参考脸。图片本体存 blob_assets，角色数据里只存令牌（随角色备份）。 */
+export interface CharacterFaceRef {
+  id: string;
+  imageRef: string;
+  fileName?: string;
+  mimeType?: string;
+  importedAt?: number;
+}
+
 /** A complete dialogue endpoint, separate from TTS/vision configuration. */
 export type DialogueApiConfig = Pick<APIConfig, 'baseUrl' | 'apiKey' | 'model' | 'stream' | 'temperature' | 'maxTokens' | 'apiType'> & {
   /** 绑定的预设 ID；存在且指纹匹配时实时解析该预设的最新配置。 */
@@ -428,6 +456,8 @@ export interface APIConfig {
   apiKey: string;
   // 可选识图中转：给不支持 image_url 的主模型补视觉能力。
   visionApi?: VisionApiConfig;
+  // 独立生图 API：角色在私聊里输出 [[SEND_IMAGE: 描述]] 时触发，按角色 faceRefs 锁脸。
+  imageGenApi?: ImageGenApiConfig;
   companionVideoApi?: CompanionVideoApiConfig;
   companionVideoProfiles?: Partial<Record<NonNullable<CompanionVideoApiConfig['provider']>, CompanionVideoApiConfig>>;
   companionVideoProvider?: CompanionVideoApiConfig['provider'];
@@ -3123,6 +3153,12 @@ export interface CharacterProfile {
   videoAvatarWardrobe?: Array<NonNullable<CharacterProfile['videoAvatar']>>;
   /** Which character visual the tactile companion desktop should render. */
   companionAvatar?: CompanionAvatarConfig;
+  /**
+   * 生图参考脸（锁脸用）：角色在私聊里 [[SEND_IMAGE:]] 发图时，这些参考图会和
+   * 锁脸铁则提示词一起交给独立生图 API，让生成结果严格保持这张脸。
+   * 令牌随角色数据进备份；多张可提升多角度稳定性，建议 ≤4 张。
+   */
+  faceRefs?: CharacterFaceRef[];
   /**
    * 视频通话舞台的自定义背景：`blobref:<id>` 令牌（本地图片，存 IndexedDB
    * blob_assets，备份令牌原样进包、二进制走 blobs/* 旁路）或 http(s) 图床直链。

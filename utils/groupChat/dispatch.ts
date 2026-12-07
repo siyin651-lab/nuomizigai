@@ -156,7 +156,11 @@ export async function dispatchMemberActions(actions: DirectorAction[], ctx: Disp
 
         // 2. Text Splitting (Standard Chat Logic)
         // Remove the emoji tag if it was processed, or just clean up
-        const textContent = contentForText.replace(/\[\[SEND_EMOJI:.*?\]\]/g, '').trim();
+        // 群聊暂不接生图（[[SEND_IMAGE:]] 依赖单角色的参考脸），剥掉避免标签漏进气泡。
+        const textContent = contentForText
+            .replace(/\[\[SEND_EMOJI:.*?\]\]/g, '')
+            .replace(/\[\[SEND_IMAGE:[\s\S]*?\]\]/g, '')
+            .trim();
 
         if (textContent) {
             // 只认显式换行；行内空格属于正文，不能把混合语言的一句话拆成多条气泡。
