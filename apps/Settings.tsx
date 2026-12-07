@@ -117,7 +117,7 @@ import {
     getSttProviderLabel,
 } from '../utils/speechToText';
 import { describeImageWithVisionApi, VISION_API_TEST_IMAGE_DATA_URL, visionApiConfigFromPreset } from '../utils/visionApi';
-import { isImageGenApiReady, testImageGenConnection } from '../utils/imageGenApi';
+import { isImageGenApiReady, readFaceLockStrengthFromStorage, testImageGenConnection, writeFaceLockStrengthToStorage } from '../utils/imageGenApi';
 import {
     FIRECRAWL_API_KEYS_URL,
     getFirecrawlApiKey,
@@ -641,6 +641,8 @@ const Settings: React.FC = () => {
   );
   const [localVisionEnabled, setLocalVisionEnabled] = useState(apiConfig.visionApi?.enabled === true);
   const [localImageGenEnabled, setLocalImageGenEnabled] = useState(apiConfig.imageGenApi?.enabled === true);
+  // 全局锁脸强度（0-100）：生图时锁脸提示词的分档依据，localStorage 直存直读。
+  const [faceLockStrength, setFaceLockStrength] = useState<number>(readFaceLockStrengthFromStorage);
   const [imageGenStatusMsg, setImageGenStatusMsg] = useState('');
   const [localVisionUrl, setLocalVisionUrl] = useState(apiConfig.visionApi?.baseUrl || '');
   const [localVisionKey, setLocalVisionKey] = useState(apiConfig.visionApi?.apiKey || '');
@@ -2963,6 +2965,31 @@ const Settings: React.FC = () => {
                     helperText="测试连接会让端点实际生成一张极简测试图，验证模型确实具备出图能力（会消耗一次生图额度）。"
                     meta={{ appId: 'settings', appName: '设置' }}
                   />
+                </div>
+
+                {/* 全局锁脸强度：脸部永远锁死，滑杆只管姿势/构图贴参考图的松紧。所有角色共用。 */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm font-semibold text-slate-700">锁脸强度（全局）</span>
+                    <span className="text-xs font-mono text-slate-500">{faceLockStrength}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={faceLockStrength}
+                    aria-label="锁脸强度（全局）"
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      setFaceLockStrength(next);
+                      writeFaceLockStrengthToStorage(next);
+                    }}
+                    className="mt-2 w-full accent-slate-700"
+                  />
+                  <p className="mt-1.5 text-[10px] text-slate-400 leading-relaxed">
+                    100% 最贴参考图：姿势、取景都照着参考图来，脸最稳但画面容易和参考图雷同。越低姿势、角度、构图越自由，参考图只锁五官和发型。所有角色共用此设定。
+                  </p>
                 </div>
                 {imageGenStatusMsg && (
                   <div className="text-[11px] text-center text-primary bg-primary/10 px-3 py-2 rounded-xl">{imageGenStatusMsg}</div>

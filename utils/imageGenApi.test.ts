@@ -2,10 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatParser } from './chatParser';
 import {
   buildFaceLockPrompt,
+  DEFAULT_FACE_LOCK_STRENGTH,
   generateImageWithFaceLock,
   isImageGenApiReady,
   isImageGenPromptReady,
+  readFaceLockStrengthFromStorage,
   resolveImageGenEndpoint,
+  writeFaceLockStrengthToStorage,
 } from './imageGenApi';
 import type { ImageGenApiConfig } from '../types';
 
@@ -38,15 +41,39 @@ describe('independent image gen API', () => {
     expect(isImageGenPromptReady({ faceRefs: [{ id: 'a', imageRef: 'blobref:b_1' }] }, { ...config, enabled: false })).toBe(false);
   });
 
-  it('builds a face-lock prompt that enumerates facial features and forbids redraws', () => {
+  it('builds a face-lock prompt that locks the identity but frees the pose (default balanced tier)', () => {
     const prompt = buildFaceLockPrompt('在阳台浇花', 2);
     expect(prompt).toContain('共 2 张');
     expect(prompt).toContain('不得重绘');
-    expect(prompt).toContain('不得改变头部旋转与倾斜角度');
+    // 默认档（balanced）：姿势构图自由，不再强制贴合参考图的头部角度。
+    expect(prompt).toContain('不要照搬参考图里的姿势和机位');
+    expect(prompt).not.toContain('头部旋转与倾斜角度');
     expect(prompt).toContain('场景描述：在阳台浇花');
     const withoutRefs = buildFaceLockPrompt('在阳台浇花', 0);
     expect(withoutRefs).toContain('本次没有参考图');
     expect(withoutRefs).not.toContain('多张参考图冲突时');
+  });
+
+  it('scales pose freedom with the global lock strength (strict / free tiers)', () => {
+    const strict = buildFaceLockPrompt('在阳台浇花', 1, 90);
+    expect(strict).toContain('头部旋转与倾斜角度');
+    expect(strict).toContain('贴近参考图');
+    const free = buildFaceLockPrompt('在阳台浇花', 1, 10);
+    expect(free).toContain('忽略参考图的姿势与机位');
+    // 无参考图时任何档位都只走"直接按描述生成"。
+    expect(buildFaceLockPrompt('风景', 0, 90)).not.toContain('不得重绘');
+  });
+
+  it('persists and clamps the global face lock strength', () => {
+    localStorage.removeItem('os_image_gen_face_lock_strength');
+    expect(readFaceLockStrengthFromStorage()).toBe(DEFAULT_FACE_LOCK_STRENGTH);
+    writeFaceLockStrengthToStorage(75);
+    expect(readFaceLockStrengthFromStorage()).toBe(75);
+    writeFaceLockStrengthToStorage(500);
+    expect(readFaceLockStrengthFromStorage()).toBe(100);
+    writeFaceLockStrengthToStorage(-3);
+    expect(readFaceLockStrengthFromStorage()).toBe(0);
+    localStorage.removeItem('os_image_gen_face_lock_strength');
   });
 
   it('sends images/edits multipart with face refs and parses b64_json', async () => {

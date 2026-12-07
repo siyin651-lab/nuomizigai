@@ -5,15 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   generateImageWithFaceLock: vi.fn(),
-  resolveImageGenEndpoint: vi.fn(() => 'https://example.test/v1'),
+  resolveImageGenEndpoint: vi.fn<any>(() => 'https://example.test/v1'),
   readImageGenConfigFromStorage: vi.fn(() => ({ enabled: true, apiMode: 'images', baseUrl: 'https://example.test/v1', apiKey: 'k', model: 'm', size: '' })),
   buildFaceLockPrompt: vi.fn(() => 'FACE_LOCK_PROMPT'),
   putImageBlobDeduped: vi.fn(async () => ({ token: 'blobref:b_mock' })),
-  saveMessage: vi.fn(async () => 999),
-  updateMessageFields: vi.fn(async () => undefined),
-  saveGalleryImage: vi.fn(async () => undefined),
-  getCharacter: vi.fn(async () => ({ id: 'c1', name: '小雪', faceRefs: [{ imageRef: 'data:image/png;base64,iVBORw0KGgo=' }] })),
-  getMessageById: vi.fn(async () => null),
+  // DB 类 mock 用 any 收窄不了参数就放宽，测试里要断言 calls[0][0] 与 mockResolvedValue 换实现。
+  saveMessage: vi.fn<any>(async () => 999),
+  updateMessageFields: vi.fn<any>(async () => undefined),
+  saveGalleryImage: vi.fn<any>(async () => undefined),
+  getCharacter: vi.fn<any>(async () => ({ id: 'c1', name: '小雪', faceRefs: [{ imageRef: 'data:image/png;base64,iVBORw0KGgo=' }] })),
+  getMessageById: vi.fn<any>(async () => null),
   trackEvent: vi.fn(),
 }));
 

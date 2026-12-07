@@ -157,6 +157,7 @@ import type { AmsgEmotionEvalSpec } from '../worker/amsg/src/emotionEval';
 import type { AmsgSarModuleSnapshot } from './vrWorld/sarEnvelopeCore';
 import { listRecallableMonths } from './agenticTools';
 import { ChatPrompts } from './chatPrompts';
+import { isImageGenPromptReady, readImageGenConfigFromStorage } from './imageGenApi';
 import { nowInTimeZone, resolveCharTimeZone, tzAwarenessNote } from './timezone';
 import { DB } from './db';
 import { copyWorkerBundleToClipboard } from './workerDeploy';
@@ -1368,6 +1369,14 @@ export const buildFirePack = async (
   const recallHint = recallableMonths.length > 0
     ? `- 你的记忆库里存着这些月份的经历：${recallableMonths.join('、')}。想聊起其中某段时，先输出 [[RECALL: 年-月]] 把细节取回来再写，别凭印象编。`
     : null;
+  // 生图锁脸（角色发图）：烤包时门禁通过（生图 API 已接入 + 该角色传过参考脸）才提醒。
+  // 系统提示词里已有完整教学，这里在 fire 模板的【重要规则】里再钉一句，因为主动消息
+  // 的任务指令更容易盖过深处的系统提示词。标签由客户端取回复后本地跑占位 + 锁脸生图
+  // 管线——参考脸图片和生图 Key 都不出设备，不进云端。
+  const imageGenReady = isImageGenPromptReady(char, readImageGenConfigFromStorage());
+  const imageGenHint = imageGenReady
+    ? '- 想把此刻的自拍、眼前的画面或某张照片发给对方时，单独一行输出 `[[SEND_IMAGE: 画面描述]]`：第三人称写清楚人物、动作、服装、场景、光线、构图，不要写长相（长相由系统按参考脸固定），不要每次都发。'
+    : null;
 
   // 只带真的渲染进模板的那几条（没命中关键词的不进）。
   const worldbookRolls = templateStub ? [] : collectDeferredWorldbookRolls(char.mountedWorldbooks)
@@ -1392,6 +1401,7 @@ export const buildFirePack = async (
     '- 语气更像真人突然想起对方时发来的私聊，不要像在完成任务。',
     `- 角色设定里描述的${showRecallPrompt ? '查记忆、' : ''}读日记、联网搜索、逛小红书等能力照常可用：需要时正常输出对应标签，系统会取回结果后让你继续写。`,
     ...(recallHint ? [recallHint] : []),
+    ...(imageGenHint ? [imageGenHint] : []),
     '',
     '【角色系统设定】',
     systemPrompt + appLockTeaching + outputStyle.prompt,

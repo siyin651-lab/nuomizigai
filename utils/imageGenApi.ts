@@ -22,31 +22,61 @@ const IMAGE_GEN_TEST_PROMPT = '一张极简测试图：纯白色背景的正中�
 
 /**
  * 锁脸铁则 — 多轮实测沉淀的句式，要点是把五官项一项项列全（笼统的"保持一致"
- * 模型会偷懒），并明令禁止重绘/旋转/倾斜/变形。取景改动幅度与脸不变形的概率
- * 成反比：铁则只能压制重绘幅度，画面本身的大幅重排仍会让脸漂，所以场景描述
- * 也要按"小幅取景"的口径写。
+ * 模型会偷懒）。脸部身份永远锁死；姿势 / 机位 / 构图的松紧由全局「锁脸强度」
+ * 滑杆分三档控制（见 buildFaceLockPrompt）：越高越贴近参考图，越低越自由。
  */
-const FACE_LOCK_RULES = [
-  '【绝对铁则】参考图中人物的脸部必须与参考图完全一致：五官、眉形、眼型与瞳孔、妆容、唇形唇色、脸型轮廓、肤色、神态一模一样。',
-  '不得重绘脸部、不得改变头部旋转与倾斜角度、脸必须端正对称、脸型比例不得拉长或压扁。',
-  '只允许按场景描述调整人物的动作、服装与所处环境，脸部和发型风格保持参考图原样。',
-].join('');
+const FACE_IDENTITY_RULE =
+  '【绝对铁则】参考图中人物的脸部必须与参考图完全一致：五官、眉形、眼型与瞳孔、妆容、唇形唇色、脸型轮廓、肤色一模一样，发型与发色保持参考图原样。';
 
-export const buildFaceLockPrompt = (scene: string, refCount: number): string => {
+type FaceLockTier = 'strict' | 'balanced' | 'free';
+
+const POSE_RULES: Record<FaceLockTier, string> = {
+  // 高强度（≥80）：贴近参考图——头部角度、取景距离都照着来，姿势自由度最小。
+  strict:
+    '不得重绘脸部；头部旋转与倾斜角度、取景距离都贴近参考图，只允许按场景描述小幅调整人物的动作、服装与所处环境。',
+  // 中档（40-79，默认）：姿势构图自由，但脸部透视别变形。
+  balanced:
+    '不得重绘脸部。姿势、头部角度、景别与构图按场景描述自由发挥，不要照搬参考图里的姿势和机位；但脸部角度的变化以不引起五官透视变形为限。',
+  // 低强度（<40）：参考图只提供这张脸和发型，其余全部按描述来。
+  free: '不得重绘脸部。身体姿势、头部角度、景别、构图与光线完全按场景描述发挥，忽略参考图的姿势与机位；参考图只提供这张脸和发型。',
+};
+
+const faceLockTier = (strength: number): FaceLockTier => (strength >= 80 ? 'strict' : strength >= 40 ? 'balanced' : 'free');
+
+export const FACE_LOCK_STRENGTH_STORAGE_KEY = 'os_image_gen_face_lock_strength';
+export const DEFAULT_FACE_LOCK_STRENGTH = 60;
+
+/** 全局锁脸强度（0-100，所有角色共用）。没存过或存坏值时回默认档。 */
+export const readFaceLockStrengthFromStorage = (): number => {
+  try {
+    const raw = localStorage.getItem(FACE_LOCK_STRENGTH_STORAGE_KEY);
+    const n = raw == null ? NaN : Number(raw);
+    if (!Number.isFinite(n)) return DEFAULT_FACE_LOCK_STRENGTH;
+    return Math.min(100, Math.max(0, Math.round(n)));
+  } catch {
+    return DEFAULT_FACE_LOCK_STRENGTH;
+  }
+};
+
+export const writeFaceLockStrengthToStorage = (value: number): void => {
+  const clamped = Math.min(100, Math.max(0, Math.round(Number.isFinite(value) ? value : DEFAULT_FACE_LOCK_STRENGTH)));
+  try {
+    localStorage.setItem(FACE_LOCK_STRENGTH_STORAGE_KEY, String(clamped));
+  } catch { /* 存不进就本次会话用内存值 */ }
+};
+
+export const buildFaceLockPrompt = (scene: string, refCount: number, strength: number = readFaceLockStrengthFromStorage()): string => {
   const trimmed = (scene || '').trim();
   const refIntro = refCount > 0
     ? `参考图（共 ${refCount} 张）提供的是同一位人物的脸部基准。`
     : '本次没有参考图，请直接按描述生成。';
   return [
     refIntro,
-    FACE_LOCK_RULES,
+    refCount > 0 ? `${FACE_IDENTITY_RULE}${POSE_RULES[faceLockTier(strength)]}` : '',
     refCount > 0
-      ? '多张参考图冲突时，以正面清晰的那张为准；参考图只提供脸部与发型，不要把参考图里的背景、服装或姿势带进结果。'
+      ? '多张参考图冲突时，以正面清晰的那张为准；参考图只提供脸部与发型，不要把参考图里的背景或服装带进结果。'
       : '',
     `场景描述：${trimmed}`,
-    refCount > 0
-      ? '取景尽量贴近参考图的头部角度与距离，做小幅调整即可，不要大幅拉远或换角度。'
-      : '',
   ].filter(Boolean).join('\n');
 };
 
