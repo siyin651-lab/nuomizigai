@@ -2664,9 +2664,9 @@ export const handlePageBecameVisible = (): void => {
       window.dispatchEvent(new CustomEvent('active-msg-progress', { detail: { charId } }));
     });
     // 待生图（角色发图）：生图的 fetch 后台会被冻结打断，回前台补打。
-    void drainPendingImageGens((charId) => {
+    void drainPendingImageGens({ onPersisted: (charId) => {
       window.dispatchEvent(new CustomEvent('active-msg-progress', { detail: { charId } }));
-    });
+    } });
   })();
 };
 
@@ -3137,9 +3137,9 @@ export const ActiveMsgRuntime = {
       window.dispatchEvent(new CustomEvent('active-msg-progress', { detail: { charId } }));
     });
     // 待生图（角色发图）：启动时同样补打上次被打断的任务。
-    void drainPendingImageGens((charId) => {
+    void drainPendingImageGens({ onPersisted: (charId) => {
       window.dispatchEvent(new CustomEvent('active-msg-progress', { detail: { charId } }));
-    });
+    } });
     // 收件箱守望开跑。放在最后：上面那趟启动冲刷已经把积压清干净了，这里接管后续。
     scheduleLocalInboxWatch();
     await handleDeepLink();

@@ -204,15 +204,12 @@ export async function generateImageWithFaceLock(input: GenerateFaceLockImageInpu
       purpose: '角色发图',
     };
   const size = input.size?.trim() || input.config.size?.trim() || '';
-  const apiMode = input.config.apiMode === 'chat' ? 'chat' : 'images';
 
-  let data: unknown;
-  if (apiMode === 'chat') {
-    // 对话式生图：参考脸以 image_url 内容块传入（blobref 已在上游还原成 data URL，
-    // 走请求出口的全字段令牌替换也不会被降级成 [图片] 占位符）。
+  /** 对话式生图：参考脸以 image_url 内容块传入（blobref 已在上游还原成 data URL）。 */
+  const callChatMode = async (): Promise<string> => {
     const content: Array<Record<string, unknown>> = [{ type: 'text', text: prompt }];
     for (const ref of refs) content.push({ type: 'image_url', image_url: { url: ref } });
-    data = await safeFetchJson(`${baseUrl}/chat/completions`, {
+    const data = await safeFetchJson(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -228,10 +225,10 @@ export async function generateImageWithFaceLock(input: GenerateFaceLockImageInpu
     const image = extractImageFromChatResponse(data);
     if (!image) throw new Error('生图 API 没有返回图片（对话式端点请确认模型支持出图）');
     return image;
-  }
+  };
 
-  if (refs.length > 0) {
-    // 图生图：multipart 交给 images/edits。单张用 image 字段，多张用 image[]（OpenAI SDK 口径）。
+  /** multipart 交给 images/edits。单张用 image 字段，多张用 image[]（OpenAI SDK 口径）。 */
+  const callImagesEdits = async (): Promise<string> => {
     const form = new FormData();
     form.append('model', endpoint.model.trim());
     form.append('prompt', prompt);
@@ -241,7 +238,7 @@ export async function generateImageWithFaceLock(input: GenerateFaceLockImageInpu
     for (const ref of refs) {
       form.append(field, dataUrlToBlob(ref), 'face.png');
     }
-    data = await safeFetchJson(`${baseUrl}/images/edits`, {
+    const data = await safeFetchJson(`${baseUrl}/images/edits`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${endpoint.apiKey.trim() || 'sk-none'}`,
@@ -249,8 +246,13 @@ export async function generateImageWithFaceLock(input: GenerateFaceLockImageInpu
       body: form,
       __sullyMeta: { ...callMeta, slotStream: false },
     } as RequestInit, 1, 180_000, callMeta);
-  } else {
-    data = await safeFetchJson(`${baseUrl}/images/generations`, {
+    const image = extractImageFromImagesResponse(data);
+    if (!image) throw new Error('生图 API 没有返回图片（images/edits）');
+    return image;
+  };
+
+  const callImagesGenerations = async (): Promise<string> => {
+    const data = await safeFetchJson(`${baseUrl}/images/generations`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -265,10 +267,29 @@ export async function generateImageWithFaceLock(input: GenerateFaceLockImageInpu
       }),
       __sullyMeta: { ...callMeta, slotStream: false },
     } as RequestInit, 1, 180_000, callMeta);
+    const image = extractImageFromImagesResponse(data);
+    if (!image) throw new Error('生图 API 没有返回图片（images/generations）');
+    return image;
+  };
+
+  const apiMode = input.config.apiMode === 'chat' ? 'chat' : 'images';
+  if (apiMode === 'chat') return callChatMode();
+  if (refs.length === 0) return callImagesGenerations();
+
+  // 带参考脸走 images/edits；转售型网关（one-api/new-api 系）经常只代理了
+  // generations、没实现 edits，失败时退回对话式出图再试一次（参考脸以
+  // image_url 传入，锁脸效果一致）。两条路都挂才向上抛，把两边的报错都带上。
+  try {
+    return await callImagesEdits();
+  } catch (editsError) {
+    const editsMsg = editsError instanceof Error ? editsError.message : String(editsError);
+    try {
+      return await callChatMode();
+    } catch (chatError) {
+      const chatMsg = chatError instanceof Error ? chatError.message : String(chatError);
+      throw new Error(`生图失败：images/edits 与对话式端点都没出图。edits：${editsMsg.slice(0, 160)}；对话式：${chatMsg.slice(0, 160)}`);
+    }
   }
-  const image = extractImageFromImagesResponse(data);
-  if (!image) throw new Error('生图 API 没有返回图片');
-  return image;
 }
 
 /** 设置页测试连接：发一张极简测试图，验证端点真的能出图。 */

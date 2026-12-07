@@ -948,10 +948,15 @@ export async function applyAssistantPostProcessing(
             const cleaned = scene.trim();
             if (!cleaned) return;
             enqueuePendingImageGen({ charId: char.id, scene: cleaned });
-            void drainPendingImageGens(async (persistedCharId) => {
-                if (persistedCharId !== char.id) return;
-                setMessages(await replyStep(async () => readRefreshTail()));
-            }, char.id);
+            void drainPendingImageGens({
+                onPersisted: async (persistedCharId) => {
+                    if (persistedCharId !== char.id) return;
+                    setMessages(await replyStep(async () => readRefreshTail()));
+                },
+                // 生图失败必须让用户看见，不然表现为"角色假装发了图"。
+                onNotify: (message) => { try { addToast(message, 'error'); } catch { /* 界面不在前台时静默 */ } },
+                charId: char.id,
+            });
         };
 
         // 把 [[QUOTE: ...]] / [回复 "..."] 的引用文本解析成"被回复的那条用户消息"。

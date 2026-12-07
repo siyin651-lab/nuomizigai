@@ -87,12 +87,17 @@ let draining = false;
  *  - 生图 API 未配置 → 整体跳过（留在队列，等配置好再打）。
  *  - 角色没有参考脸 → 丢弃并告警：没有锁脸基准的生图等于随机换脸，不做。
  *  - 成功 → assistant 图片消息落库 + 存相册 + 删除该条 + onPersisted 刷新 UI。
- *  - 失败 → 计数；连败 MAX_ATTEMPTS 次丢弃，否则留队列等下次回前台。
+ *  - 失败 → 计数；连败 MAX_ATTEMPTS 次丢弃并经 onNotify 弹用户可见的失败提示
+ *    （生图是几十秒级后台动作，静默失败会让用户误以为角色在"假装发图"）。
  */
-export async function drainPendingImageGens(
-  onPersisted?: (charId: string) => void,
-  charIdFilter?: string,
-): Promise<void> {
+export async function drainPendingImageGens(handlers?: {
+  onPersisted?: (charId: string) => void;
+  onNotify?: (message: string) => void;
+  charId?: string;
+}): Promise<void> {
+  const onPersisted = handlers?.onPersisted;
+  const onNotify = handlers?.onNotify;
+  const charIdFilter = handlers?.charId;
   if (draining) return;
   draining = true;
   try {
@@ -110,6 +115,7 @@ export async function drainPendingImageGens(
       if (faceRefs.length === 0) {
         console.warn('[pendingImageGen] 角色没有可用的参考脸，丢弃这次发图', { charId: entry.charId, scene: entry.scene });
         removePendingImageGen(entry.id);
+        onNotify?.(`${char?.name || '该角色'}还没上传参考脸，这张图发不了`);
         continue;
       }
       const faceRefDataUrls = (await Promise.all(faceRefs.map(async (token) => {
@@ -163,6 +169,8 @@ export async function drainPendingImageGens(
         if (attempts >= MAX_ATTEMPTS) {
           removePendingImageGen(entry.id);
           trackEvent('角色发图', { 结果: '失败' });
+          const msg = e instanceof Error ? e.message : String(e);
+          onNotify?.(`${char?.name || '角色'}想发图但生图失败了（重试 ${MAX_ATTEMPTS} 次）：${msg.slice(0, 180)}`);
         } else {
           write(read().map(e => (e.id === entry.id ? { ...e, attempts } : e)));
         }
