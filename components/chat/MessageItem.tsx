@@ -26,6 +26,7 @@ import { resolveBubbleCornerRadii, shouldHideBubbleTail } from '../../utils/bubb
 import { formatChatTimeDivider, formatChatTimestamp } from '../../utils/chatMessageGrouping';
 import { isReducedBlurActive } from '../../utils/blurPolicy';
 import { isImageValue, useBlobRefUrl } from '../../utils/blobRef';
+import { retryImageGen } from '../../utils/pendingImageGen';
 import { buildReplySnapshotContent } from '../../utils/applyAssistantPostProcessing';
 import { stripLeakedSourceTags } from '../../utils/sanitize';
 import TokenImg from '../os/TokenImg';
@@ -3280,6 +3281,13 @@ const MessageItem = React.memo(({
     }
 
     if (m.type === 'image') {
+        // 生图占位卡片：角色发 [[SEND_IMAGE]] 先落一条空 content 的占位消息（metadata
+        // 带 imageGenScene / imageGenStatus）。生成中原地显示画面描述，失败后出现
+        // 「重新生图」按钮（retryImageGen 重置状态重新入队，成功原地把占位变成真图）。
+        const genScene = typeof m.metadata?.imageGenScene === 'string' ? (m.metadata.imageGenScene as string).trim() : '';
+        const genStatus = m.metadata?.imageGenStatus;
+        const genError = typeof m.metadata?.imageGenError === 'string' ? (m.metadata.imageGenError as string) : '';
+        const showGenPlaceholder = !m.content && !!genScene;
         return commonLayout(
             <div className="relative group">
                 {m.content ? (
@@ -3289,6 +3297,27 @@ const MessageItem = React.memo(({
                         eager={isLatestMessage}
                         onLoad={() => onMediaLoad?.(m.id)}
                     />
+                ) : showGenPlaceholder ? (
+                    <div className="px-4 py-4 rounded-2xl bg-slate-100 border border-dashed border-slate-300 min-w-[160px] max-w-[240px]">
+                        {genStatus === 'failed' ? (
+                            <>
+                                <div className="text-[11px] font-medium text-slate-500 leading-snug">图片生成失败</div>
+                                {genError && <div className="mt-1 text-[10px] text-slate-400 leading-snug break-words">{genError}</div>}
+                                <button
+                                    onClick={() => { void retryImageGen(m.id); }}
+                                    className="mt-2.5 w-full py-1.5 rounded-full bg-slate-700 text-white text-[11px] font-medium active:scale-95 transition-transform"
+                                >重新生图</button>
+                            </>
+                        ) : (
+                            <>
+                                <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500 leading-snug">
+                                    <span className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" aria-hidden="true"></span>
+                                    正在生成图片…
+                                </div>
+                                {genScene && <div className="mt-1.5 text-[10px] text-slate-400 leading-snug break-words">{genScene}</div>}
+                            </>
+                        )}
+                    </div>
                 ) : (
                     <div className="px-4 py-6 rounded-2xl bg-slate-100 text-slate-400 text-xs italic text-center min-w-[120px]">[图片已丢失]</div>
                 )}

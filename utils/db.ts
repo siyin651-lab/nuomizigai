@@ -1502,6 +1502,34 @@ export const DB = {
     });
   },
 
+  // 按行改 type / content / metadata（生图占位气泡原地变真图 / 标记失败用）。
+  // updateMessage 只改 content 且会连带删语音资产；占位消息是空 content 的 image 行，
+  // 要一次写齐字段。metadata 是合并语义（保留 imageGenScene 等已有键），等事务落盘再 resolve，
+  // 口径同 updateMessage 的注释。
+  updateMessageFields: async (id: number, patch: { type?: Message['type']; content?: string; metadata?: Record<string, any> }): Promise<void> => {
+    const db = await openDB();
+    const transaction = db.transaction(STORE_MESSAGES, 'readwrite');
+    const store = transaction.objectStore(STORE_MESSAGES);
+
+    return new Promise((resolve, reject) => {
+        const req = store.get(id);
+        req.onsuccess = () => {
+            const data = req.result as Message | undefined;
+            if (!data) {
+                reject(new Error('Message not found'));
+                return;
+            }
+            if (patch.type !== undefined) data.type = patch.type;
+            if (patch.content !== undefined) data.content = patch.content;
+            if (patch.metadata !== undefined) (data as any).metadata = { ...((data as any).metadata || {}), ...patch.metadata };
+            store.put(data);
+        };
+        req.onerror = () => reject(req.error);
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error || new Error('updateMessageFields transaction aborted'));
+    });
+  },
+
   deleteMessage: async (id: number): Promise<void> => {
     await DB.deleteMessages([id]);
   },

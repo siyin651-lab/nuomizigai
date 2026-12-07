@@ -940,14 +940,20 @@ export async function applyAssistantPostProcessing(
             setMessages(await replyStep(readRefreshTail));
         };
 
-        // 生图（角色发图）：几十秒级的网络动作，绝不 await 进这条串行管线——
-        // 会把后面的文字气泡全部卡死。先落盘入队（参照 pendingDiary 预写日志），
-        // 前台立刻后台开跑；页面被冻结打断的任务留给 handlePageBecameVisible
-        // 的 drainPendingImageGens 补打。成功后经 onPersisted 回调刷新界面。
-        const sendImageBubble = (scene: string): void => {
+        // 生图（角色发图）：几十秒级的网络动作，真正的生图绝不 await 进这条串行管线
+        // （会把后面的文字气泡全部卡死）。但会先落一条可见的占位气泡（"生成中…"＋画面
+        // 描述），用户至少看得见角色确实在发图；生成是后台队列（pendingImageGen 预写
+        // 日志），成功后原地把占位改成真图，失败占位保留并出现「重新生图」按钮。
+        // 被页面冻结打断的任务留给 handlePageBecameVisible 的 drainPendingImageGens 补打。
+        const sendImageBubble = async (scene: string): Promise<void> => {
             const cleaned = scene.trim();
             if (!cleaned) return;
-            enqueuePendingImageGen({ charId: char.id, scene: cleaned });
+            let messageId: number | undefined;
+            try {
+                const savedId = await replyStep(async () => persistMessage({ charId: char.id, role: 'assistant', type: 'image', content: '', metadata: { imageGenScene: cleaned, imageGenStatus: 'pending' } } as any));
+                if (typeof savedId === 'number') messageId = savedId;
+            } catch { /* 占位落库失败就退回无占位的旧行为，队列照常 */ }
+            enqueuePendingImageGen({ charId: char.id, scene: cleaned, messageId });
             void drainPendingImageGens({
                 onPersisted: async (persistedCharId) => {
                     if (persistedCharId !== char.id) return;
@@ -1014,7 +1020,8 @@ export async function applyAssistantPostProcessing(
                         continue;
                     }
                     if (part.type === 'image') {
-                        sendImageBubble(part.content);
+                        // 只 await 占位落库（毫秒级，保证气泡顺序）；真正的生图在后台队列跑。
+                        await sendImageBubble(part.content);
                         continue;
                     }
                     const cleaned = ChatParser.sanitize(part.content);
@@ -1059,7 +1066,7 @@ export async function applyAssistantPostProcessing(
                     globalMsgIndex++;
                 }
                 for (const name of inlineEmojis) await replyStep(async () => sendEmojiBubble(name));
-                for (const scene of inlineImages) sendImageBubble(scene);
+                for (const scene of inlineImages) await sendImageBubble(scene);
 
                 lastIndex = tagMatch.index + tagMatch[0].length;
             }
@@ -1079,7 +1086,7 @@ export async function applyAssistantPostProcessing(
                 if (part.type === 'emoji') {
                     await replyStep(async () => sendEmojiBubble(part.content));
                 } else if (part.type === 'image') {
-                    sendImageBubble(part.content);
+                    await sendImageBubble(part.content);
                 } else {
                     const rawBlocks = part.content.split(/^\s*---\s*$/m).filter(b => b.trim());
                     const allChunks: string[] = [];

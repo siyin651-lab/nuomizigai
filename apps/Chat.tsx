@@ -36,6 +36,7 @@ import { buildChatFineTuneCss, mergeChatFineTune } from '../utils/chatFineTuneCs
 import TokenImg from '../components/os/TokenImg';
 import { isScheduleFeatureOn, isScheduleGeneratingFor, requestDailySchedule, SCHEDULE_LANDED_EVENT, subscribeScheduleGenerating, type ScheduleLandedEventDetail } from '../utils/scheduleGenerator';
 import { CONTRACT_APPOINTMENTS_CHANGED } from '../utils/contractAppointments';
+import { IMAGE_GEN_UPDATED_EVENT } from '../utils/pendingImageGen';
 import { getDailyScheduleForChar } from '../utils/dailySchedule';
 import { useLocalDateKey } from '../hooks/useLocalDateKey';
 import { resolveCharTimeZone } from '../utils/timezone';
@@ -520,6 +521,19 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         window.addEventListener(AMSG_INSTANT_CHAT_PENDING_EVENT, sync);
         return () => window.removeEventListener(AMSG_INSTANT_CHAT_PENDING_EVENT, sync);
     }, [activeCharacterId]);
+
+    // 生图占位气泡的原地更新（成功变真图 / 失败标记 / 重试回"生成中"）发生在后台生图
+    // 队列的异步链路里，不在本轮 setMessages 的闭包上——用事件回刷消息列表。
+    // 后台生图任务可能属于别的角色（回前台补打的 drain），charId 不匹配就不刷。
+    useEffect(() => {
+        const refresh = async (e: Event) => {
+            const charId = (e as CustomEvent).detail?.charId;
+            if (typeof charId !== 'string' || charId !== activeCharIdRef.current) return;
+            setMessagesFromGen(await loadRefreshMessages(charId));
+        };
+        window.addEventListener(IMAGE_GEN_UPDATED_EVENT, refresh);
+        return () => window.removeEventListener(IMAGE_GEN_UPDATED_EVENT, refresh);
+    }, [loadRefreshMessages]);
 
     // --- Initialize Hook ---
     const { isTyping, streamingBubbles, streamingThinking, streamingHandoverIds, inboxStatus, recallStatus, searchStatus, diaryStatus, emotionStatus, memoryPalaceStatus, memoryPalaceResult, setMemoryPalaceResult, lastDigestResult, setLastDigestResult, lastTokenUsage, tokenBreakdown, setLastTokenUsage, triggerAI } = useChatAI({
