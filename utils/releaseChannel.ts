@@ -127,6 +127,12 @@ export const watchCanaryBootHealth = (root: HTMLElement, buildChannel: ReleaseCh
 export interface CanaryJoinContext {
   hostname: string;
   native: boolean;
+  /**
+   * 当前站点自己部署了 canary 构建（origin 下 /canary/ 可访问）。官方 CANARY_HOST
+   * 天然满足；自部署站点（Netlify 等）按 netlify.toml 的构建产出探测，探测到了就放行——
+   * 同 origin 下的 /canary/ 路径共享 localStorage 与 IndexedDB，切通道不丢数据。
+   */
+  selfHostedCanary?: boolean;
   /** 没开主动消息 2.0 就是 null；开着时报那台 Worker 能不能自更新、认不认通道。 */
   amsg: { selfUpdateSupported: boolean; workerChannel: ReleaseChannel | null } | null;
 }
@@ -134,7 +140,11 @@ export interface CanaryJoinContext {
 /** 为什么不能加入；能加入返回 null。文案直接显示在按钮下面。 */
 export const describeCanaryJoinBlocker = (context: CanaryJoinContext): string | null => {
   if (context.native) return 'canary 只提供网页版。';
-  if (context.hostname !== CANARY_HOST) return `canary 只在 ${CANARY_HOST} 上提供，这里的数据去不了那边。`;
+  if (context.hostname !== CANARY_HOST && !context.selfHostedCanary) {
+    return context.selfHostedCanary === false
+      ? '这个站点没有部署 canary 构建，无法切换。'
+      : `canary 只在 ${CANARY_HOST} 上提供，这里的数据去不了那边。`;
+  }
   if (context.amsg) {
     if (!context.amsg.selfUpdateSupported) return '主动消息 2.0 的 Worker 没有开启自动更新，换不成 canary 版本。';
     if (!context.amsg.workerChannel) return '主动消息 2.0 的 Worker 版本太旧，先更新 Worker。';

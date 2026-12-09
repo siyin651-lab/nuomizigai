@@ -45,7 +45,6 @@ const faceLockTier = (strength: number): FaceLockTier => (strength >= 80 ? 'stri
 
 export const FACE_LOCK_STRENGTH_STORAGE_KEY = 'os_image_gen_face_lock_strength';
 export const DEFAULT_FACE_LOCK_STRENGTH = 60;
-
 /** 全局锁脸强度（0-100，所有角色共用）。没存过或存坏值时回默认档。 */
 export const readFaceLockStrengthFromStorage = (): number => {
   try {
@@ -63,6 +62,40 @@ export const writeFaceLockStrengthToStorage = (value: number): void => {
   try {
     localStorage.setItem(FACE_LOCK_STRENGTH_STORAGE_KEY, String(clamped));
   } catch { /* 存不进就本次会话用内存值 */ }
+};
+
+export const IMAGE_GEN_CHANCE_STORAGE_KEY = 'os_image_gen_chance';
+/** 100 = 教会以后角色自己决定发不发（原行为）。 */
+export const DEFAULT_IMAGE_GEN_CHANCE = 100;
+
+/** 全局发图频率（0-100，所有角色共用）：每轮对话按这个概率教角色 [[SEND_IMAGE]]。 */
+export const readImageGenChanceFromStorage = (): number => {
+  try {
+    const raw = localStorage.getItem(IMAGE_GEN_CHANCE_STORAGE_KEY);
+    const n = raw == null ? NaN : Number(raw);
+    if (!Number.isFinite(n)) return DEFAULT_IMAGE_GEN_CHANCE;
+    return Math.min(100, Math.max(0, Math.round(n)));
+  } catch {
+    return DEFAULT_IMAGE_GEN_CHANCE;
+  }
+};
+
+export const writeImageGenChanceToStorage = (value: number): void => {
+  const clamped = Math.min(100, Math.max(0, Math.round(Number.isFinite(value) ? value : DEFAULT_IMAGE_GEN_CHANCE)));
+  try {
+    localStorage.setItem(IMAGE_GEN_CHANCE_STORAGE_KEY, String(clamped));
+  } catch { /* 存不进就本次会话用内存值 */ }
+};
+
+/**
+ * 这一轮要不要教 [[SEND_IMAGE]]。按全局发图频率掷骰：50% 大约每两轮注入一次发图指令，
+ * 没注入的轮次角色就不会发图。注入本身不等于一定发——具体节奏仍由角色性格决定，
+ * 所以这是"频率旋钮"而不是精确次数。
+ */
+export const shouldOfferImageGenThisTurn = (chance: number = readImageGenChanceFromStorage()): boolean => {
+  if (chance >= 100) return true;
+  if (chance <= 0) return false;
+  return Math.random() * 100 < chance;
 };
 
 export const buildFaceLockPrompt = (scene: string, refCount: number, strength: number = readFaceLockStrengthFromStorage()): string => {

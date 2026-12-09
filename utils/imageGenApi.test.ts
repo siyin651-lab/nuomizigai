@@ -3,12 +3,16 @@ import { ChatParser } from './chatParser';
 import {
   buildFaceLockPrompt,
   DEFAULT_FACE_LOCK_STRENGTH,
+  DEFAULT_IMAGE_GEN_CHANCE,
   generateImageWithFaceLock,
   isImageGenApiReady,
   isImageGenPromptReady,
   readFaceLockStrengthFromStorage,
+  readImageGenChanceFromStorage,
   resolveImageGenEndpoint,
+  shouldOfferImageGenThisTurn,
   writeFaceLockStrengthToStorage,
+  writeImageGenChanceToStorage,
 } from './imageGenApi';
 import type { ImageGenApiConfig } from '../types';
 
@@ -74,6 +78,32 @@ describe('independent image gen API', () => {
     writeFaceLockStrengthToStorage(-3);
     expect(readFaceLockStrengthFromStorage()).toBe(0);
     localStorage.removeItem('os_image_gen_face_lock_strength');
+  });
+
+  it('rolls the per-turn image gen teaching against the global chance', () => {
+    localStorage.removeItem('os_image_gen_chance');
+    expect(readImageGenChanceFromStorage()).toBe(DEFAULT_IMAGE_GEN_CHANCE);
+    expect(shouldOfferImageGenThisTurn()).toBe(true); // 默认 100：每轮都教
+
+    writeImageGenChanceToStorage(0);
+    expect(readImageGenChanceFromStorage()).toBe(0);
+    expect(shouldOfferImageGenThisTurn()).toBe(false); // 0：从不
+
+    writeImageGenChanceToStorage(50);
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.49); // 49 < 50 → 教
+    try {
+      expect(shouldOfferImageGenThisTurn()).toBe(true);
+      randomSpy.mockReturnValue(0.51); // 51 ≥ 50 → 不教
+      expect(shouldOfferImageGenThisTurn()).toBe(false);
+      randomSpy.mockReturnValue(0.999);
+      expect(shouldOfferImageGenThisTurn(100)).toBe(true); // 100 档不看骰子
+      expect(shouldOfferImageGenThisTurn(0)).toBe(false);
+    } finally {
+      randomSpy.mockRestore();
+    }
+    writeImageGenChanceToStorage(150);
+    expect(readImageGenChanceFromStorage()).toBe(100);
+    localStorage.removeItem('os_image_gen_chance');
   });
 
   it('sends images/edits multipart with face refs and parses b64_json', async () => {

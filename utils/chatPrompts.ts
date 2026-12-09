@@ -38,7 +38,7 @@ import { getCharNameById } from './charNameRegistry';
 import { getLocalDateKey } from './localDate';
 import { groupTopicSummaryText } from './groupChat/topicBoxes';
 import { getDailyScheduleForChar } from './dailySchedule';
-import { isImageGenPromptReady, readImageGenConfigFromStorage } from './imageGenApi';
+import { isImageGenPromptReady, readImageGenConfigFromStorage, shouldOfferImageGenThisTurn } from './imageGenApi';
 import { formatRelativeAge } from './groupChat/relativeTime';
 import { isBlobRef } from './blobRef';
 import { voiceLanguagePromptLabel } from './voiceLanguage';
@@ -741,7 +741,9 @@ ${uname} 的化身正挂在《彼方》的【${roomName}】${act ? `，状态写
         // 生图锁脸（角色发图）：全局生图 API 接入 + 该角色传过参考脸才教 [[SEND_IMAGE]]。
         // 没参考脸就不教——没有锁脸基准的生图等于随机换脸。配置读 localStorage（全局槽位，
         // 与 readChatTranslationConfig 同款直读），角色参考脸直接看内存里的 char。
-        const imageGenReady = isImageGenPromptReady(char, readImageGenConfigFromStorage());
+        // 再按全局发图频率掷骰（设置 → 生图）：50% 大约每两轮注入一次发图指令。
+        const imageGenReady = isImageGenPromptReady(char, readImageGenConfigFromStorage())
+          && shouldOfferImageGenThisTurn();
 
         baseSystemPrompt += `### 聊天 App 行为规范 (Chat App Rules)
 【TOP 1｜手机聊天模式（最高优先级）】

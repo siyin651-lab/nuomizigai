@@ -63,7 +63,7 @@ import {
 import { isAmsgServerVersionAtLeast } from '../../utils/amsgWorkerVersion';
 import { trackEvent } from '../../utils/analytics';
 import {
-  canRelayWorkerUrl, fetchRelayUsage, getRelayDeploymentSource, isRelayTokenWellFormed, resolveWorkerFetchBase, type RelayUsageResult,
+  canRelayWorkerUrl, fetchRelayUsage, getRelayBase, getRelayDeploymentSource, isCustomRelay, isRelayTokenWellFormed, resolveWorkerFetchBase, setRelayBase, type RelayUsageResult,
 } from '../../utils/amsgRelay';
 import { formatBytes } from '../../utils/format';
 import {
@@ -798,7 +798,21 @@ const ActiveMsgGlobalSettingsModal: React.FC<ActiveMsgGlobalSettingsModalProps> 
     });
     return () => { cancelled = true; };
   }, []);
-  const relayAllowed = relayDeployment === 'official';
+  // 自托管中转地址（infra/amsg-relay）：填了就用自己的中转，Origin 名单自己的部署说了算。
+  // 用自定义中转不受"官方渠道"限制；官方实例仍只认官方渠道（防滥用名单是它自己的保护）。
+  const [customRelay, setCustomRelay] = useState<boolean>(isCustomRelay);
+  const [relayBaseDraft, setRelayBaseDraft] = useState<string>(() => (isCustomRelay() ? getRelayBase() : ''));
+  const applyRelayBase = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) { setRelayBase(''); setCustomRelay(false); return; }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return;
+    } catch { return; }
+    setRelayBase(trimmed);
+    setCustomRelay(isCustomRelay());
+  };
+  const relayAllowed = relayDeployment === 'official' || customRelay;
   const relayTokenReady = relayAllowed && !!config?.useRelay && isRelayTokenWellFormed(config?.relayToken);
   useEffect(() => {
     setRelayUsage(null);
@@ -1832,6 +1846,20 @@ const ActiveMsgGlobalSettingsModal: React.FC<ActiveMsgGlobalSettingsModalProps> 
   // 数据边界放在打开时的确认弹窗里（relayConfirmDialog），这里只留一句用途
   const relayToggle = (
     <div className="bg-white/70 border border-slate-200 rounded-2xl px-4 py-3 space-y-3">
+      <label className="block space-y-1.5">
+        <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest pl-1">中转服务器地址（留空 = 官方实例）</span>
+        <ApiInput
+          type="text"
+          value={relayBaseDraft}
+          onChange={(event) => setRelayBaseDraft(event.target.value)}
+          onBlur={() => applyRelayBase(relayBaseDraft)}
+          placeholder="https://amsg-relay.friedsully.com/t"
+          className="w-full bg-white border border-slate-200 rounded-2xl px-4 py-3 text-xs font-mono"
+        />
+        <span className="block text-[11px] leading-relaxed text-slate-400 pl-1">
+          自托管中转后填自己的地址（服务在仓库 infra/amsg-relay/，Docker 一键起）。用自己的中转不受「官方版本」限制，来源名单由你的部署自己管；留空走官方中转时，非官方版本仍会被拒。
+        </span>
+      </label>
       <label className="flex items-start gap-3">
         <input
           type="checkbox"
@@ -1843,11 +1871,11 @@ const ActiveMsgGlobalSettingsModal: React.FC<ActiveMsgGlobalSettingsModalProps> 
         <span className="space-y-1">
           <span className="block text-xs font-bold text-slate-700">大陆连接优化</span>
           <span className="block text-[11px] leading-relaxed text-slate-400">
-            大陆网络连不上 Worker 时打开，请求经维护者的中转服务器转给你的 Worker。
+            大陆网络连不上 Worker 时打开，请求经中转服务器转给你的 Worker。
           </span>
-          {relayDeployment === 'other' ? (
+          {relayDeployment === 'other' && !customRelay ? (
             <span className="block text-[11px] leading-relaxed text-amber-600">
-              为防止二改中修改过的主动消息逻辑产生未经认证的流量（可能会被判定为滥用），非官方版本不能使用官方中转。
+              为防止二改中修改过的主动消息逻辑产生未经认证的流量（可能会被判定为滥用），非官方版本不能使用官方中转。在上面填你自托管的中转地址即可使用。
             </span>
           ) : null}
           {relayAllowed && config.useRelay && config.workerUrl?.trim() && !canRelayWorkerUrl(config.workerUrl) ? (

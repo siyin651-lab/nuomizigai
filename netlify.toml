@@ -1,4 +1,9 @@
 [build]
+  # 两段构建：先正式版到 dist/，再产出 canary 构建到 dist/canary/（vite.config 里
+  # RELEASE_CHANNEL=canary 时 base 自动是 /canary/）。同 origin 下两个通道共享
+  # localStorage / IndexedDB，切通道不丢数据——与 friedsully.com 的部署模型一致。
+  # 自部署站点由此获得 canary 通道：设置 → 关于 → 版本通道。
+  command = "pnpm build && RELEASE_CHANNEL=canary pnpm exec vite build --outDir dist/canary --emptyOutDir"
   functions = "netlify/functions"
   publish = "dist"
 

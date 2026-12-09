@@ -9,6 +9,49 @@ import { detectDeploymentSource, type DeploymentSource } from './deploymentSourc
 
 export const AMSG_RELAY_BASE = 'https://amsg-relay.friedsully.com/t';
 
+// 自托管中转：infra/amsg-relay/ 里是完整的中转服务（Docker 一键起），部署后把地址填进
+// 「主动消息 2.0 → 后端 Worker → 大陆连接优化 → 中转服务器地址」。填了自定义地址的
+// 话，走的是你自己的中转、你自己的 ALLOWED_ORIGINS 名单，不再受"官方渠道"限制——
+// 防滥用名单是官方实例的自我保护，管不到用户自己搭的服务。空着 = 官方实例（仍只认官方渠道）。
+const RELAY_BASE_LS_KEY = 'sullyos_amsg_relay_base_v1';
+
+/** 合法的中转地址：https、可带路径前缀（如官方的 /t），不带 query/hash。返回规范化后的值。 */
+const normalizeRelayBase = (url: string): string | null => {
+  const trimmed = (url || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.search || parsed.hash || parsed.username || parsed.password) return null;
+    return `${parsed.origin}${parsed.pathname === '/' ? '' : parsed.pathname}`;
+  } catch {
+    return null;
+  }
+};
+
+/** 当前生效的中转服务地址（已去尾斜杠）。懒读 localStorage，自定义地址优先。 */
+export const getRelayBase = (): string => {
+  try {
+    const custom = normalizeRelayBase(localStorage.getItem(RELAY_BASE_LS_KEY) || '');
+    if (custom) return custom;
+  } catch { /* localStorage 不可用按默认处理 */ }
+  return AMSG_RELAY_BASE;
+};
+
+/** 写入自定义中转地址。空串 = 清掉回到官方实例。非法地址忽略。 */
+export const setRelayBase = (url: string): void => {
+  try {
+    const custom = normalizeRelayBase(url);
+    if (!custom) {
+      localStorage.removeItem(RELAY_BASE_LS_KEY);
+      return;
+    }
+    localStorage.setItem(RELAY_BASE_LS_KEY, custom);
+  } catch { /* 存不下就本次会话用内存值 */ }
+};
+
+/** 当前是否在用自定义（非官方）中转。 */
+export const isCustomRelay = (): boolean => getRelayBase() !== AMSG_RELAY_BASE;
+
 // 只有官方渠道（官方网址、签名校验过的官方 APK）能用官方中转：二改版本里改过的主动消息逻辑
 // 可能产生未经认证的流量，会被当成滥用。判定复用首页二改提醒那套。本地开发（localhost）也算不上官方，
 // 一样走直连。这里只是客户端这一道，中转服务那边还会按请求来源的网址再拦一次。
@@ -48,30 +91,34 @@ export const canRelayWorkerUrl = (workerUrl: string): boolean => {
   }
 };
 
-/** 当前环境与配置是否满足走官方中转（官方渠道 + 开关打开 + 令牌格式合法）。调用前确保 getRelayDeploymentSource() 已完成。 */
+/**
+ * 当前环境与配置是否满足走中转。调用前确保 getRelayDeploymentSource() 已完成。
+ * 用官方中转时仍要求官方渠道（防滥用名单是官方实例的自我保护）；用自托管中转
+ * （infra/amsg-relay 自己部署一份）时不受渠道限制——名单由你自己的部署说了算。
+ */
 export const isRelayActive = (useRelay?: boolean, relayToken?: string): boolean =>
-  Boolean(useRelay && officialDeployment && isRelayTokenWellFormed(relayToken));
+  Boolean(useRelay && isRelayTokenWellFormed(relayToken) && (officialDeployment || isCustomRelay()));
 
 /**
- * 实际发请求用的地址（不带结尾斜杠）。官方渠道、开了中转、令牌格式对、地址也走得了中转时才换成中转地址，
- * 否则就是 Worker 地址本身。
+ * 实际发请求用的地址（不带结尾斜杠）。中转生效（开关打开 + 令牌格式对 + 地址也走得了中转，
+ * 渠道要求见 isRelayActive）时换成中转地址，否则就是 Worker 地址本身。
  */
 export const resolveWorkerFetchBase = (workerUrl: string, useRelay?: boolean, relayToken?: string): string => {
   const direct = workerUrl.trim().replace(/\/+$/, '');
   if (!isRelayActive(useRelay, relayToken) || !canRelayWorkerUrl(direct)) return direct;
-  return `${AMSG_RELAY_BASE}/${relayToken!.trim()}/${new URL(direct).hostname}`;
+  return `${getRelayBase()}/${relayToken!.trim()}/${new URL(direct).hostname}`;
 };
 
-export const relayUsageUrl = (relayToken: string): string => `${AMSG_RELAY_BASE}/${relayToken.trim()}/_usage`;
+export const relayUsageUrl = (relayToken: string): string => `${getRelayBase()}/${relayToken.trim()}/_usage`;
 
 export const relayCfApiUrl = (relayToken: string, apiPath?: string): string =>
-  `${AMSG_RELAY_BASE}/${relayToken.trim()}/_cf-api${apiPath ? `?path=${encodeURIComponent(apiPath)}` : ''}`;
+  `${getRelayBase()}/${relayToken.trim()}/_cf-api${apiPath ? `?path=${encodeURIComponent(apiPath)}` : ''}`;
 
 export const relayDeployAssetUrl = (
   relayToken: string,
   file: 'worker.bundle.js' | 'wrangler.toml',
   channel?: 'stable' | 'canary',
-): string => `${AMSG_RELAY_BASE}/${relayToken.trim()}/_deploy/${file}${channel && channel !== 'stable' ? `?channel=${channel}` : ''}`;
+): string => `${getRelayBase()}/${relayToken.trim()}/_deploy/${file}${channel && channel !== 'stable' ? `?channel=${channel}` : ''}`;
 
 /** 单位是字节。 */
 export interface RelayUsageWindow { up: number; down: number; requests: number }

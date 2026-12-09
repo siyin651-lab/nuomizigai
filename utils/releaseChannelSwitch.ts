@@ -9,6 +9,7 @@ import { ActiveMsgClient } from './activeMsgClient';
 import { ActiveMsgStore } from './activeMsgStore';
 import { isAmsg2WorkerActive } from './amsgGlobalGate';
 import {
+  CANARY_HOST,
   channelHomeUrl,
   describeCanaryJoinBlocker,
   writeChosenChannel,
@@ -26,13 +27,34 @@ const isAmsgInUse = async (): Promise<boolean> => {
   }
 };
 
+/**
+ * 当前站点（非官方 CANARY_HOST）的 origin 下有没有 /canary/ 构建。构建产物存在时
+ * GET /canary/ 会拿到 index.html（200）；404 就是没有。网络故障按"没有"算，宁可不放行。
+ */
+const probeSelfHostedCanary = async (): Promise<boolean> => {
+  try {
+    const response = await fetch('/canary/', { method: 'GET', cache: 'no-store' });
+    return response.ok;
+  } catch {
+    return false;
+  }
+};
+
 /** 收集判断「能不能加入」要的信息。开着 2.0 时会探一次 Worker。 */
 export const loadCanaryJoinContext = async (): Promise<CanaryJoinContext> => {
   const base = { hostname: globalThis.location?.hostname ?? '', native: Capacitor.isNativePlatform() };
-  if (!await isAmsgInUse()) return { ...base, amsg: null };
+  // 官方站点不用探测；别的站点看构建里有没有带 canary 产物。
+  if (base.hostname !== CANARY_HOST) {
+    const selfHostedCanary = await probeSelfHostedCanary();
+    if (!await isAmsgInUse()) return { ...base, selfHostedCanary, amsg: null };
+    const probe = await ActiveMsgClient.probeWorkerVersion({ timeoutMs: 8000 });
+    return { ...base, selfHostedCanary, amsg: { selfUpdateSupported: probe.autoUpdate?.supported === true, workerChannel: probe.channel } };
+  }
+  if (!await isAmsgInUse()) return { ...base, selfHostedCanary: true, amsg: null };
   const probe = await ActiveMsgClient.probeWorkerVersion({ timeoutMs: 8000 });
   return {
     ...base,
+    selfHostedCanary: true,
     amsg: { selfUpdateSupported: probe.autoUpdate?.supported === true, workerChannel: probe.channel },
   };
 };

@@ -117,7 +117,7 @@ import {
     getSttProviderLabel,
 } from '../utils/speechToText';
 import { describeImageWithVisionApi, VISION_API_TEST_IMAGE_DATA_URL, visionApiConfigFromPreset } from '../utils/visionApi';
-import { isImageGenApiReady, readFaceLockStrengthFromStorage, testImageGenConnection, writeFaceLockStrengthToStorage } from '../utils/imageGenApi';
+import { isImageGenApiReady, readFaceLockStrengthFromStorage, readImageGenChanceFromStorage, testImageGenConnection, writeFaceLockStrengthToStorage, writeImageGenChanceToStorage } from '../utils/imageGenApi';
 import {
     FIRECRAWL_API_KEYS_URL,
     getFirecrawlApiKey,
@@ -643,6 +643,8 @@ const Settings: React.FC = () => {
   const [localImageGenEnabled, setLocalImageGenEnabled] = useState(apiConfig.imageGenApi?.enabled === true);
   // 全局锁脸强度（0-100）：生图时锁脸提示词的分档依据，localStorage 直存直读。
   const [faceLockStrength, setFaceLockStrength] = useState<number>(readFaceLockStrengthFromStorage);
+  // 全局发图频率（0-100）：每轮对话按此概率教角色 [[SEND_IMAGE]]。
+  const [imageGenChance, setImageGenChance] = useState<number>(readImageGenChanceFromStorage);
   const [imageGenStatusMsg, setImageGenStatusMsg] = useState('');
   const [localVisionUrl, setLocalVisionUrl] = useState(apiConfig.visionApi?.baseUrl || '');
   const [localVisionKey, setLocalVisionKey] = useState(apiConfig.visionApi?.apiKey || '');
@@ -2989,6 +2991,31 @@ const Settings: React.FC = () => {
                   />
                   <p className="mt-1.5 text-[10px] text-slate-400 leading-relaxed">
                     100% 最贴参考图：姿势、取景都照着参考图来，脸最稳但画面容易和参考图雷同。越低姿势、角度、构图越自由，参考图只锁五官和发型。所有角色共用此设定。
+                  </p>
+                </div>
+
+                {/* 全局发图频率：每轮对话按概率决定要不要教角色发图。 */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm font-semibold text-slate-700">发图频率（全局）</span>
+                    <span className="text-xs font-mono text-slate-500">{imageGenChance}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={imageGenChance}
+                    aria-label="发图频率（全局）"
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      setImageGenChance(next);
+                      writeImageGenChanceToStorage(next);
+                    }}
+                    className="mt-2 w-full accent-slate-700"
+                  />
+                  <p className="mt-1.5 text-[10px] text-slate-400 leading-relaxed">
+                    每轮对话按这个概率给角色注入发图能力：50% 大约每两轮有一次机会，0% 完全不发，100% 每轮都可能发（发不发仍由角色自己决定）。所有角色共用此设定。
                   </p>
                 </div>
                 {imageGenStatusMsg && (

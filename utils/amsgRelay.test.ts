@@ -5,7 +5,8 @@
 //   2. infra/amsg-relay/relay.py 里的路径白名单必须覆盖客户端和 Worker 实际用到的每一个接口。
 //      新增接口时只改了代码、忘了改白名单，开了中转的用户就会在那个功能上静默失败。
 //   3. 白名单不能放开：任意路径都要被拒，否则中转会变成公共跳板。
-//   4. 只有官方渠道能走中转：客户端判不是官方就直连，中转服务那边按 Origin 放行的名单和首页二改提醒的官方网址一致。
+//   4. 官方中转只有官方渠道能用：客户端判不是官方就直连，中转服务那边按 Origin 放行的名单和首页二改提醒的官方网址一致。
+//      自托管中转（infra/amsg-relay 自己部署）不受渠道限制：Origin 名单由用户自己的部署管。
 import { beforeAll, describe, it, expect, vi } from 'vitest';
 
 const deployment = vi.hoisted(() => ({ source: 'official' as 'official' | 'unofficial' | 'unknown' }));
@@ -15,7 +16,7 @@ vi.mock('./deploymentSource', async (importOriginal) => ({
 }));
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { AMSG_RELAY_BASE, canRelayWorkerUrl, checkRelayDeployment, isRelayActive, relayCfApiUrl, relayDeployAssetUrl, relayUsageUrl, resolveWorkerFetchBase } from './amsgRelay';
+import { AMSG_RELAY_BASE, canRelayWorkerUrl, checkRelayDeployment, getRelayBase, isRelayActive, relayCfApiUrl, relayDeployAssetUrl, relayUsageUrl, resolveWorkerFetchBase } from './amsgRelay';
 import { OFFICIAL_HOSTS } from './deploymentSource';
 
 beforeAll(async () => { await checkRelayDeployment(); });
@@ -162,6 +163,36 @@ describe('只有官方渠道能用官方中转', () => {
       await checkRelayDeployment();
     }
     expect(resolveWorkerFetchBase('https://x.y.workers.dev', true, token)).toBe(`${AMSG_RELAY_BASE}/${token}/x.y.workers.dev`);
+  });
+
+  it('自托管中转（infra/amsg-relay 自己部署）不受官方渠道限制：地址、令牌对就走', async () => {
+    localStorage.setItem('sullyos_amsg_relay_base_v1', 'https://relay.self-hosted.example/t');
+    deployment.source = 'unofficial';
+    try {
+      await checkRelayDeployment();
+      expect(isRelayActive(true, token)).toBe(true);
+      expect(resolveWorkerFetchBase('https://x.y.workers.dev', true, token))
+        .toBe(`https://relay.self-hosted.example/t/${token}/x.y.workers.dev`);
+      expect(relayUsageUrl(token)).toBe(`https://relay.self-hosted.example/t/${token}/_usage`);
+    } finally {
+      localStorage.removeItem('sullyos_amsg_relay_base_v1');
+      deployment.source = 'official';
+      await checkRelayDeployment();
+    }
+    // 清掉自定义地址后回到官方实例的渠道要求。
+    expect(isRelayActive(true, token)).toBe(true);
+    expect(resolveWorkerFetchBase('https://x.y.workers.dev', true, token)).toBe(`${AMSG_RELAY_BASE}/${token}/x.y.workers.dev`);
+  });
+
+  it('自定义中转地址非法时忽略，回落官方实例', () => {
+    for (const bad of ['http://relay.example/t', 'not a url', 'https://relay.example/t?x=1']) {
+      localStorage.setItem('sullyos_amsg_relay_base_v1', bad);
+      expect(getRelayBase()).toBe(AMSG_RELAY_BASE);
+    }
+    localStorage.setItem('sullyos_amsg_relay_base_v1', 'https://relay.example/base/');
+    expect(getRelayBase()).toBe('https://relay.example/base');
+    localStorage.removeItem('sullyos_amsg_relay_base_v1');
+    expect(getRelayBase()).toBe(AMSG_RELAY_BASE);
   });
 
   it('中转服务按 Origin 放行的名单 = 官方网址 + 官方 APK 的 https://localhost + iOS 包的 capacitor://localhost', () => {
